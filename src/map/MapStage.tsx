@@ -92,6 +92,7 @@ export function MapStage({ variant = "main", onMap }: { variant?: "main" | "base
   const [dataTick, setDataTick] = useState(0);
   const drawRef = useRef<TerraDraw | null>(null);
   const drawReady = useRef(0);
+  const flownPage = useRef<string | null>(null);
   const vehicleRef = useRef<maplibregl.Marker | null>(null);
   const handoffRef = useRef<maplibregl.Marker[]>([]);
 
@@ -152,10 +153,11 @@ export function MapStage({ variant = "main", onMap }: { variant?: "main" | "base
     if (!map || !ready) return;
     const tilt = projection === "tilt";
     if (tilt) {
+      const wantPitch = map.getPitch() < 40;
       if (!map.getSource("gz-dem")) map.addSource("gz-dem", { type: "raster-dem", tiles: [TERRAIN_TILES], encoding: "terrarium", tileSize: 256, maxzoom: 12 });
-      try { map.setTerrain({ source: "gz-dem", exaggeration: 18 }); } catch { /* terrain unsupported on this GPU */ }
+      try { map.setTerrain({ source: "gz-dem", exaggeration: 8 }); } catch { /* terrain unsupported on this GPU */ }
       if (!map.getLayer("gz-hill")) map.addLayer({ id: "gz-hill", type: "hillshade", source: "gz-dem", paint: { "hillshade-exaggeration": 0.35, "hillshade-shadow-color": theme === "dark" ? "#000" : "#5b4b8a" } }, map.getStyle().layers.find((l) => l.type === "symbol")?.id);
-      map.easeTo({ pitch: 58, bearing: -18, duration: 1400 });
+      if (wantPitch) map.easeTo({ pitch: 58, bearing: -18, duration: 1400 });
     } else {
       map.setTerrain(null);
       if (map.getPitch() > 1) map.easeTo({ pitch: 0, bearing: 0, duration: 900 });
@@ -270,8 +272,12 @@ export function MapStage({ variant = "main", onMap }: { variant?: "main" | "base
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !ready || variant !== "main") return;
-    if (page === "domestic" && !selection) map.flyTo({ center: [53.5, 32.8], zoom: 4.9 + zAdj(), duration: 1800, curve: 1.4, essential: true });
-    if (page === "global" && !selection) map.flyTo({ center: [53, 38], zoom: 3.3 + zAdj(), duration: 1800, essential: true });
+    // Fly home only when the page really changes, not on every restyle (theme, basemap, projection).
+    if (flownPage.current === page) return;
+    flownPage.current = page;
+    const tilt = useApp.getState().projection === "tilt" ? { pitch: 58, bearing: -18 } : {};
+    if (page === "domestic" && !selection) map.flyTo({ center: [53.5, 32.8], zoom: 4.9 + zAdj(), duration: 1800, curve: 1.4, essential: true, ...tilt });
+    if (page === "global" && !selection) map.flyTo({ center: [53, 38], zoom: 3.3 + zAdj(), duration: 1800, essential: true, ...tilt });
   }, [ready, page]);
   useEffect(() => {
     const map = mapRef.current;
