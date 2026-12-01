@@ -67,7 +67,11 @@ async function addIcons(map: MLMap, p: Pal) {
     ["i-reefer", badge(glyph(<TruckFast variant="Bold" color="#fff" size={24} />), p.reefer, ring)],
     ["i-city", badge(glyph(<Building variant="Bold" color="#fff" size={24} />), p.ink3, ring)],
   ];
-  await Promise.all(set.map(async ([id, svg]) => { const im = await svgImage(svg, 64); if (map.hasImage(id)) map.removeImage(id); map.addImage(id, im, { pixelRatio: 2 }); map.triggerRepaint(); }));
+  await Promise.all(set.map(async ([id, svg]) => {
+    const im = await svgImage(svg, 64);
+    if (!(map as unknown as { style?: unknown }).style) return; // map was removed or is mid-restyle
+    try { if (map.hasImage(id)) map.removeImage(id); map.addImage(id, im, { pixelRatio: 2 }); map.triggerRepaint(); } catch { /* retried by the overlay effect */ }
+  }));
 }
 
 let lastDrawAt = 0;
@@ -144,8 +148,15 @@ export function MapStage({ variant = "main", onMap }: { variant?: "main" | "base
     if (applied.current === key) return;
     applied.current = key;
     let dead = false;
-    drawRef.current?.stop(); drawRef.current = null;
-    buildStyle(theme, basemap, projection).then((s) => { if (!dead) map.setStyle(s, { diff: false }); });
+    try { drawRef.current?.stop(); } catch { /* ignore */ }
+    drawRef.current = null;
+    buildStyle(theme, basemap, projection).then((s) => {
+      if (dead) return;
+      // Terrain must not outlive its style: a globe style with leftover terrain breaks the renderer.
+      // The tilt effect turns it back on after style.load.
+      try { if (map.getTerrain()) map.setTerrain(null); } catch { /* ignore */ }
+      map.setStyle(s, { diff: false });
+    });
     return () => { dead = true; };
   }, [theme, basemap, projection]);
 
@@ -173,7 +184,7 @@ export function MapStage({ variant = "main", onMap }: { variant?: "main" | "base
     const p = palette();
     let off = false;
     const cleanups: (() => void)[] = [];
-    const go = () => void addIcons(map, p).then(() => { if (off) return; if (!map.hasImage("i-origin") || !styleLoaded(map)) { setTimeout(go, 120); return; } cleanups.push(setup()); });
+    const go = () => void addIcons(map, p).catch(() => undefined).then(() => { if (off || !(map as unknown as { style?: unknown }).style) return; if (!map.hasImage("i-origin") || !styleLoaded(map)) { setTimeout(go, 120); return; } cleanups.push(setup()); });
     go();
     return () => { off = true; cleanups.forEach((f) => f()); };
     function setup() {
