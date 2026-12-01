@@ -79,15 +79,21 @@ function fetchCarto(theme: Theme) {
 const HIDE_LABELS = /^(poi_|housenumber|roadname|place_hamlet|place_suburb|place_village|place_town|watername_lake|waterway_label|aeroway)/;
 
 /** Base style: CARTO vector map (localized to Persian) or NASA imagery, plus a bundled country layer that always works offline. */
+/** Map palette: a warm paper land and a clear blue sea in light; ink-blue water and deep slate land in dark. */
+export const MAP_COLORS = {
+  light: { land: "#f3efe6", water: "#b9d6ee", waterLine: "#9cc3e4", park: "#dfe9d3", border: "#a99fc0", urban: "#ebe5d8", road: "#ffffff" },
+  dark: { land: "#1d1c2b", water: "#0d1a2d", waterLine: "#16304f", park: "#1c2a24", border: "#4a4466", urban: "#24223a", road: "#2c2a45" },
+};
+
 export async function buildStyle(theme: Theme, basemap: Basemap, projection: Projection): Promise<StyleSpecification> {
   const carto = await fetchCarto(theme);
   const countries = await loadCountries();
   const imagery = basemap !== "map";
+  const C = MAP_COLORS[theme];
   const sources: StyleSpecification["sources"] = { ...(carto?.sources ?? {}), "gz-countries": { type: "geojson", data: countries } };
   const layers: LayerSpecification[] = [];
-  const water = cssColor("--map-water"), land = cssColor("--map-land");
-  layers.push({ id: "gz-bg", type: "background", paint: { "background-color": theme === "dark" ? "#0b0a14" : water } });
-  if (!carto && !imagery) layers.push({ id: "gz-land", type: "fill", source: "gz-countries", paint: { "fill-color": theme === "dark" ? "#1b1828" : land } });
+  layers.push({ id: "gz-bg", type: "background", paint: { "background-color": imagery ? "#0b0a14" : carto ? C.land : C.water } });
+  if (!carto && !imagery) layers.push({ id: "gz-land", type: "fill", source: "gz-countries", paint: { "fill-color": C.land } });
   if (imagery) {
     const r = RASTERS[basemap];
     sources["gz-img"] = { type: "raster", tiles: [...r.tiles], tileSize: 256, maxzoom: r.maxzoom, attribution: r.attribution };
@@ -103,6 +109,14 @@ export async function buildStyle(theme: Theme, basemap: Basemap, projection: Pro
       if (l.type === "background") continue;
       if (/^building/.test(l.id)) continue;
       if (imagery && (l.type === "fill" || /^(road|bridge|tunnel|rail|waterway)/.test(l.id))) continue;
+      if (!imagery && l.type === "fill") {
+        if (/^water/.test(l.id)) l.paint = { ...l.paint, "fill-color": C.water };
+        else if (/park|landcover|wood|grass/.test(l.id)) l.paint = { ...l.paint, "fill-color": C.park, "fill-opacity": 0.7 };
+        else if (/landuse|residential/.test(l.id)) l.paint = { ...l.paint, "fill-color": C.urban };
+      }
+      if (!imagery && l.type === "line" && /^waterway/.test(l.id)) l.paint = { ...l.paint, "line-color": C.waterLine };
+      if (!imagery && l.type === "line" && /^boundary_(country|state)/.test(l.id) === false && /^boundary/.test(l.id)) l.paint = { ...l.paint, "line-color": C.border };
+      if (!imagery && l.type === "line" && /^boundary_country/.test(l.id)) l.paint = { ...l.paint, "line-color": C.border };
       if (l.type === "symbol") {
         if (HIDE_LABELS.test(l.id)) continue;
         l.layout ??= {};
@@ -116,7 +130,7 @@ export async function buildStyle(theme: Theme, basemap: Basemap, projection: Pro
       layers.push(l);
     }
   } else {
-    layers.push({ id: "gz-border", type: "line", source: "gz-countries", paint: { "line-color": imagery ? "rgba(255,255,255,.4)" : cssColor("--line-strong"), "line-width": 0.6 } });
+    layers.push({ id: "gz-border", type: "line", source: "gz-countries", paint: { "line-color": imagery ? "rgba(255,255,255,.4)" : C.border, "line-width": 0.7 } });
   }
   const dark = theme === "dark" || imagery;
   return {
@@ -127,9 +141,9 @@ export async function buildStyle(theme: Theme, basemap: Basemap, projection: Pro
     transition: { duration: 200, delay: 0 },
     projection: { type: projection === "globe" ? "globe" : "mercator" },
     sky: {
-      "sky-color": dark ? "#07060f" : "#efeaf9",
-      "horizon-color": imagery ? "#5a8cff" : dark ? "#2a1f55" : "#d9cff5",
-      "fog-color": dark ? "#07060f" : "#efeaf9",
+      "sky-color": dark ? "#07060f" : "#e9eef8",
+      "horizon-color": imagery ? "#5a8cff" : dark ? "#26305c" : "#c9daf2",
+      "fog-color": dark ? "#07060f" : "#e9eef8",
       "sky-horizon-blend": 0.5, "horizon-fog-blend": 0.35, "fog-ground-blend": 0.9,
       "atmosphere-blend": ["interpolate", ["linear"], ["zoom"], 0, 1, 5, 1, 7, 0],
     },

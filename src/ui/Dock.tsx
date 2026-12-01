@@ -1,73 +1,114 @@
-import { useState } from "react";
-import { Global, Map, I3DRotate, Layer, Brush, Shapes, RecordCircle, Trash, ExportSquare, DocumentDownload, Gallery, Code, Printer, Play, Pause, TextBlock } from "iconsax-reactjs";
-import { useApp, type Basemap, type ColorBy, type Projection } from "../state";
-import { ModeIcon } from "./icons";
+import { useEffect, useRef, useState } from "react";
+import { Global, Map, I3DRotate, Shapes, RecordCircle, Trash, ExportSquare, DocumentDownload, Gallery, Code, Printer, TextBlock, Activity, Stop, ArrowUp2, InfoCircle } from "iconsax-reactjs";
+import { commodityFa, DMODES_ALL, modeFa } from "../data/model";
+import { useApp, type Projection } from "../state";
 import { exportCsv, exportJson, exportPng } from "./exporters";
-import type { Mode } from "../data/model";
 
-function Group({ children, label }: { children: React.ReactNode; label: string }) {
-  return <div role="group" aria-label={label} className="flex items-center gap-0.5 rounded-full bg-control p-0.5">{children}</div>;
-}
-function Pop({ icon, label, children }: { icon: React.ReactNode; label: string; children: React.ReactNode }) {
+const PROJ: [Projection, string, typeof Global][] = [["globe", "کره", Global], ["flat", "دوبعدی", Map], ["tilt", "سه‌بعدی", I3DRotate]];
+
+/** Shows only the current view; the other two unfold on click. */
+function ViewSwitch() {
+  const projection = useApp((s) => s.projection), set = useApp((s) => s.set);
   const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const h = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node)) setOpen(false); };
+    document.addEventListener("mousedown", h);
+    return () => document.removeEventListener("mousedown", h);
+  }, [open]);
+  const cur = PROJ.find((p) => p[0] === projection)!;
+  const Cur = cur[2];
   return (
-    <div className="relative">
-      <button className="btn" aria-expanded={open} onClick={() => setOpen(!open)}>{icon}{label}</button>
-      {open && <div className="island rise absolute bottom-12 left-1/2 z-40 w-64 -translate-x-1/2 p-2" style={{ ["--radius" as string]: "18px" }} onMouseLeave={() => setOpen(false)}>{children}</div>}
+    <div ref={ref} className="relative">
+      <button className="btn gap-1.5 font-semibold text-ink" aria-expanded={open} aria-label={`نما: ${cur[1]}`} onClick={() => setOpen(!open)}><Cur size={16} color="currentColor" />{cur[1]}<ArrowUp2 size={12} color="currentColor" className={open ? "" : "rotate-180"} /></button>
+      {open && (
+        <div className="island rise absolute bottom-12 start-0 z-40 flex flex-col gap-0.5 p-1" style={{ ["--radius" as string]: "16px" }}>
+          {PROJ.map(([k, l, I]) => (
+            <button key={k} className="btn justify-start whitespace-nowrap" aria-pressed={projection === k} onClick={() => { set({ projection: k }); setOpen(false); }}><I size={16} color="currentColor" />{l}</button>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
-function Opt({ on, onClick, children, hint }: { on: boolean; onClick: () => void; children: React.ReactNode; hint?: string }) {
+
+function Pop({ icon, label, children }: { icon: React.ReactNode; label: string; children: React.ReactNode }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const h = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node)) setOpen(false); };
+    document.addEventListener("mousedown", h);
+    return () => document.removeEventListener("mousedown", h);
+  }, [open]);
   return (
-    <button onClick={onClick} aria-pressed={on} className={`flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-start text-[12.5px] ${on ? "bg-brand-soft font-semibold text-ink" : "hover:bg-control-hover"}`}>
-      <span className="flex-1">{children}</span>{hint && <span className="text-[10.5px] text-ink-3">{hint}</span>}
-    </button>
+    <div ref={ref} className="relative">
+      <button className="btn" aria-expanded={open} onClick={() => setOpen(!open)}>{icon}<span className="max-md:hidden">{label}</span></button>
+      {open && <div className="island rise absolute bottom-12 end-0 z-40 w-60 p-1.5" style={{ ["--radius" as string]: "16px" }} onClick={() => setOpen(false)}>{children}</div>}
+    </div>
   );
+}
+function Opt({ onClick, children, hint }: { onClick: () => void; children: React.ReactNode; hint?: string }) {
+  return <button onClick={onClick} className="flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-start text-[12.5px] hover:bg-control-hover"><span className="flex-1">{children}</span>{hint && <span className="text-[10.5px] text-ink-3">{hint}</span>}</button>;
 }
 
 export function Dock() {
   const s = useApp();
-  const proj: [Projection, string, React.ReactNode][] = [["globe", "کره", <Global size={16} color="currentColor" />], ["flat", "دوبعدی", <Map size={16} color="currentColor" />], ["tilt", "سه‌بعدی", <I3DRotate size={16} color="currentColor" />]];
-  const bases: [Basemap, string, string][] = [["map", "نقشه", "CARTO"], ["bluemarble", "ماهواره ناسا", "Blue Marble"], ["night", "شب ناسا", "Black Marble"], ["modis", "تصویر دیروز", "MODIS Terra"]];
-  const colors: [ColorBy, string][] = [["mode", "نوع حمل"], ["risk", "ریسک"], ["scenario", "سهم سناریو"], ["family", "خانواده کریدور"]];
-  const modes: [Mode, string][] = [["sea", "دریایی"], ["rail", "ریلی"], ["road", "جاده‌ای"], ["reefer", "یخچالی"]];
+  const draw = (m: "polygon" | "rectangle" | "circle") => s.set({ drawing: s.drawing === m ? null : m, panel: null });
   return (
-    <div className="gz-dock island no-print pointer-events-auto absolute inset-x-0 bottom-4 z-20 mx-auto flex h-14 w-fit max-w-[calc(100vw-16px)] items-center gap-1.5 px-2" style={{ ["--radius" as string]: "999px" }}>
-      <Group label="نمای نقشه">{proj.map(([k, l, i]) => <button key={k} className="btn" aria-pressed={s.projection === k} onClick={() => s.set({ projection: k })} aria-label={l}>{i}<span className="max-lg:hidden">{l}</span></button>)}</Group>
-      <Pop icon={<Layer size={16} color="currentColor" />} label="لایه‌ها">
-        <div className="px-2 pb-1 pt-1 text-[11px] font-bold text-ink-3">نقشه پایه</div>
-        {bases.map(([k, l, h]) => <Opt key={k} on={s.basemap === k} hint={h} onClick={() => s.set({ basemap: k })}>{l}</Opt>)}
-        <div className="px-2 pb-1 pt-2 text-[11px] font-bold text-ink-3">رنگ مسیرها بر اساس</div>
-        {colors.map(([k, l]) => <Opt key={k} on={s.colorBy === k} onClick={() => s.set({ colorBy: k })}>{l}</Opt>)}
-        <div className="px-2 pb-1 pt-2 text-[11px] font-bold text-ink-3">نمایش</div>
-        <Opt on={s.labels} onClick={() => s.set({ labels: !s.labels })}>نام شهرها و بنادر</Opt>
-      </Pop>
-      <Group label="فیلتر نوع حمل">
-        {modes.map(([m, l]) => (
-          <button key={m} className="icon-btn size-8!" aria-pressed={s.modeFilter[m]} title={l} aria-label={l} onClick={() => s.set({ modeFilter: { ...s.modeFilter, [m]: !s.modeFilter[m] } })}
-            style={s.modeFilter[m] ? { background: `var(--${m})`, color: "#fff" } : undefined}><ModeIcon mode={m} size={15} variant={s.modeFilter[m] ? "Bold" : "Linear"} /></button>
-        ))}
-      </Group>
-      <button className="icon-btn" aria-pressed={s.flow} aria-label={s.flow ? "توقف جریان" : "پخش جریان"} title="انیمیشن جریان" onClick={() => s.set({ flow: !s.flow })}>{s.flow ? <Pause size={17} color="currentColor" /> : <Play size={17} color="currentColor" />}</button>
+    <div className="gz-dock island no-print pointer-events-auto absolute inset-x-0 bottom-3 z-20 mx-auto flex h-13 w-fit max-w-[calc(100vw-16px)] items-center gap-1 px-1.5" style={{ ["--radius" as string]: "999px", height: 52 }}>
+      <ViewSwitch />
       <span className="h-6 w-px bg-line-strong" />
-      <Group label="انتخاب محدوده">
-        <button className="icon-btn size-8!" aria-pressed={s.drawing === "polygon"} title="کشیدن چندضلعی" aria-label="کشیدن چندضلعی" onClick={() => s.set({ drawing: s.drawing === "polygon" ? null : "polygon" })}><Shapes size={15} color="currentColor" /></button>
-        <button className="icon-btn size-8!" aria-pressed={s.drawing === "rectangle"} title="کشیدن مستطیل" aria-label="کشیدن مستطیل" onClick={() => s.set({ drawing: s.drawing === "rectangle" ? null : "rectangle" })}><Brush size={15} color="currentColor" /></button>
-        <button className="icon-btn size-8!" aria-pressed={s.drawing === "circle"} title="کشیدن دایره" aria-label="کشیدن دایره" onClick={() => s.set({ drawing: s.drawing === "circle" ? null : "circle" })}><RecordCircle size={15} color="currentColor" /></button>
-        {s.area && <button className="icon-btn size-8!" title="پاک کردن محدوده" aria-label="پاک کردن محدوده" onClick={() => s.set({ area: null })}><Trash size={15} color="currentColor" /></button>}
-      </Group>
-      <Pop icon={<ExportSquare size={16} color="currentColor" />} label="خروجی">
-        <Opt on={false} hint="PDF" onClick={() => window.print()}><span className="flex items-center gap-2"><Printer size={15} color="currentColor" />گزارش تحلیل</span></Opt>
-        <Opt on={false} hint="CSV" onClick={() => exportCsv()}><span className="flex items-center gap-2"><DocumentDownload size={15} color="currentColor" />جدول تخصیص مسیرها</span></Opt>
-        <Opt on={false} hint="PNG" onClick={() => exportPng()}><span className="flex items-center gap-2"><Gallery size={15} color="currentColor" />تصویر نقشه</span></Opt>
-        <Opt on={false} hint="JSON" onClick={() => exportJson()}><span className="flex items-center gap-2"><Code size={15} color="currentColor" />سناریو برای بازگشایی</span></Opt>
-        <Opt on={false} onClick={() => navigator.clipboard?.writeText(briefText())}><span className="flex items-center gap-2"><TextBlock size={15} color="currentColor" />کپی خلاصه برای پیام</span></Opt>
+      <button className="btn" aria-pressed={s.animate} title="حرکت جریان‌ها روی مسیر" onClick={() => s.set({ animate: !s.animate })}><Activity size={16} color="currentColor" /><span className="max-md:hidden">{s.animate ? "حرکت روشن" : "حرکت جریان"}</span></button>
+      <span className="h-6 w-px bg-line-strong" />
+      <div role="group" aria-label="انتخاب محدوده" className="flex items-center gap-0.5 rounded-full bg-control p-0.5">
+        <button className="icon-btn size-8!" aria-pressed={s.drawing === "polygon"} title="چندضلعی" aria-label="کشیدن چندضلعی" onClick={() => draw("polygon")}><Shapes size={15} color="currentColor" /></button>
+        <button className="icon-btn size-8!" aria-pressed={s.drawing === "rectangle"} title="مستطیل" aria-label="کشیدن مستطیل" onClick={() => draw("rectangle")}><Stop size={15} color="currentColor" /></button>
+        <button className="icon-btn size-8!" aria-pressed={s.drawing === "circle"} title="دایره" aria-label="کشیدن دایره" onClick={() => draw("circle")}><RecordCircle size={15} color="currentColor" /></button>
+        {s.area && <button className="icon-btn size-8!" title="پاک کردن محدوده" aria-label="پاک کردن محدوده" onClick={() => s.set({ area: null })}><Trash size={15} color="var(--bad)" /></button>}
+      </div>
+      <Pop icon={<InfoCircle size={16} color="currentColor" />} label="راهنما">
+        <div className="space-y-1 p-1.5 text-[12px]">
+          {DMODES_ALL.map((m) => <div key={m} className="flex items-center gap-2"><span className="h-1.5 w-7 rounded-full" style={{ background: `var(--${m})` }} />{modeFa[m]}</div>)}
+          <div className="my-1.5 h-px bg-line" />
+          <div className="flex items-center gap-2"><span className="h-1.5 w-7 rounded-full" style={{ background: "repeating-linear-gradient(90deg, var(--bad) 0 4px, transparent 4px 7px)", boxShadow: "0 0 6px var(--bad)" }} />اختلال یا مسیر پرریسک</div>
+          <div className="flex items-center gap-2"><span className="grid w-7 place-items-center"><svg width="14" height="18" viewBox="0 0 64 80"><path d="M32 76C32 76 8 50 8 31a24 24 0 0 1 48 0c0 19-24 45-24 45Z" fill="var(--brand)" /></svg></span>مبدأ بارگیری</div>
+          <div className="flex items-center gap-2"><span className="grid w-7 place-items-center"><svg width="16" height="17" viewBox="0 0 72 76"><path d="M36 4 64 14v22c0 18-13 30-28 36C21 66 8 54 8 36V14L36 4Z" fill="#2b1b66" /></svg></span>مبدأ ورود به ایران</div>
+          <div className="flex items-center gap-2"><span className="grid w-7 place-items-center"><span className="size-3.5 rounded-full border-[3px] border-[var(--ok)]" /></span>انبار استانی (حلقه = سهم تأمین)</div>
+          <p className="pt-1 text-[10.5px] leading-5 text-ink-3">ضخامت خط = حجم بار. خطوط کم‌رنگ: مسیرهای بی‌سهم یا نمونه‌های جهانی.</p>
+        </div>
       </Pop>
+      <Pop icon={<ExportSquare size={16} color="currentColor" />} label="خروجی">
+        <Opt hint="PDF" onClick={() => window.print()}><span className="flex items-center gap-2"><Printer size={15} color="currentColor" />گزارش تحلیل</span></Opt>
+        <Opt hint="CSV" onClick={() => exportCsv()}><span className="flex items-center gap-2"><DocumentDownload size={15} color="currentColor" />جدول تخصیص مسیرها</span></Opt>
+        <Opt hint="PNG" onClick={() => exportPng()}><span className="flex items-center gap-2"><Gallery size={15} color="currentColor" />تصویر نقشه</span></Opt>
+        <Opt hint="JSON" onClick={() => exportJson()}><span className="flex items-center gap-2"><Code size={15} color="currentColor" />فایل سناریو</span></Opt>
+        <Opt onClick={() => navigator.clipboard?.writeText(briefText())}><span className="flex items-center gap-2"><TextBlock size={15} color="currentColor" />کپی خلاصه برای پیام</span></Opt>
+      </Pop>
+    </div>
+  );
+}
+
+/** While drawing: what to do next, and how to cancel. */
+export function DrawHint() {
+  const drawing = useApp((s) => s.drawing), set = useApp((s) => s.set);
+  if (!drawing) return null;
+  const text = drawing === "polygon" ? "نقطه‌ها را یکی‌یکی بزنید؛ برای بستن، دوباره روی نقطه‌ی اول بزنید." : drawing === "rectangle" ? "یک گوشه را بزنید، موس را ببرید و گوشه‌ی مقابل را بزنید." : "مرکز را بزنید، موس را ببرید و برای تعیین شعاع دوباره بزنید.";
+  return (
+    <div className="island no-print pointer-events-auto absolute inset-x-0 top-[140px] z-30 mx-auto flex w-fit max-w-[calc(100vw-24px)] items-center gap-3 px-4 py-2.5 text-[12.5px] rise" style={{ ["--radius" as string]: "999px" }} role="status">
+      <span className="size-2 animate-pulse rounded-full bg-brand" /><span>{text}</span>
+      <span className="text-ink-3"><span className="kbd">Esc</span> لغو</span>
+      <button className="chip h-7!" onClick={() => set({ drawing: null })}>لغو</button>
     </div>
   );
 }
 
 export function briefText() {
-  const { result: r, input } = useApp.getState();
-  return [`سناریوی ${input.commodity} · ماه ${input.month + 1}`, ...r.explanations.map((e) => `• ${e.title}: ${e.body}`)].join("\n");
+  const { res, plan } = useApp.getState();
+  const t = res.totals;
+  return [
+    `سناریوی ${plan.commodities.map((c) => commodityFa[c]).join("، ")}: تأمین ${Math.round(t.coverage * 100)}٪، کمبود ${t.shortfall.toFixed(1)} هزار تن، ${t.avgLanded.toFixed(0)} دلار بر تن، ${t.avgEta.toFixed(1)} روز.`,
+    ...res.issues.filter((i) => i.tone === "bad" || i.tone === "warn").map((i) => `• ${i.title}${i.alternatives[0] ? ` → ${i.alternatives[0].label}` : ""}`),
+  ].join("\n");
 }

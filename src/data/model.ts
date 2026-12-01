@@ -2,6 +2,9 @@ import { COMMODITIES, FAMILIES, GATEWAYS, GPATHS, HUBS, IPATHS, MONTHS, PLACES, 
 import { DMODES, GW_ORDER, HUB_COMMODITY, HUB_ORDER, LINKS, MONTHLY_NEED } from "./rawDomestic";
 
 export type Mode = "sea" | "rail" | "road" | "reefer";
+/** How a leg is drawn: the engine's mode, plus transit (land legs through a third country) and air (sample flows only). */
+export type DMode = Mode | "transit" | "air";
+export const DMODES_ALL: DMode[] = ["sea", "rail", "road", "reefer", "transit", "air"];
 export type LngLat = [number, number];
 
 export interface Leg {
@@ -11,6 +14,8 @@ export interface Leg {
   /** smoothed geometry for drawing */
   coords: LngLat[];
   km: number;
+  /** a land leg that crosses a third country between origin and Iran */
+  transit?: boolean;
 }
 
 export interface Route {
@@ -84,7 +89,8 @@ export const statusFa: Record<string, { fa: string; tone: "ok" | "warn" | "bad" 
   MODELED_TRANSIT_VIA_IRAQ_RFQ_REQUIRED: { fa: "ترانزیت عراق، نیاز به استعلام", tone: "model" },
   MODELED_CONSOLIDATION_VIA_TURKEY_RFQ_REQUIRED: { fa: "تجمیع در ترکیه، نیاز به استعلام", tone: "model" },
 };
-export const modeFa: Record<Mode, string> = { sea: "دریایی", rail: "ریلی", road: "جاده‌ای", reefer: "جاده‌ای یخچالی" };
+export const modeFa: Record<DMode, string> = { sea: "دریایی", rail: "ریلی", road: "جاده‌ای", reefer: "جاده‌ای یخچالی", transit: "ترانزیت زمینی", air: "هوایی" };
+export const legMode = (l: Leg): DMode => (l.transit ? "transit" : l.mode);
 
 const P = PLACES;
 const place = (i: number): LngLat => [P[i][1], P[i][2]];
@@ -188,6 +194,8 @@ export const routes: Route[] = ROUTES.map((r, idx) => {
     modes.push(gw.t === "RAIL" ? "rail" : "road");
   }
   const legs = buildLegs(pts, modes, idx * 3 + gp);
+  // Land legs strictly between the loading country and Iran's border cross a third country.
+  if (COUNTRY_BY_PATH[gp].length >= 3) legs.forEach((l, i) => { if (l.mode !== "sea" && i > 0 && i < legs.length - 1) l.transit = true; });
   const coords = legs.flatMap((l, i) => (i ? l.coords.slice(1) : l.coords));
   return {
     id: `R${idx}`, commodity, loading, loadingFa: placeFa[loading] ?? loading, country, gateway, family,

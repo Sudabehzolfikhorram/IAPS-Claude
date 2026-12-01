@@ -1,11 +1,13 @@
 import { domLinks, gateways, hubCommodity, hubs, monthlyNeed, routes, type Mode, type Route } from "../data/model";
-import type { NewsItem } from "./news";
+import type { NewsEffect, NewsItem } from "./news";
 
 export interface RouteOverride { disabled?: boolean; capacityKt?: number; freightPct?: number; etaAdd?: number; riskAdd?: number }
 
 export interface ScenarioInput {
   commodity: string;
-  month: number; // 0..11
+  month: number; // 0..11, first month touched by the period (for labels)
+  /** Share of each plan month covered by the selected period (0..1). Volumes and capacities scale with it. */
+  w: number[];
   targetKt: number;
   maxDays: number | null;
   maxLanded: number | null;
@@ -53,13 +55,29 @@ export interface ScenarioResult {
 
 export interface Explanation { tone: "info" | "warn" | "bad" | "good"; title: string; body: string; action?: { label: string; patch: Partial<ScenarioInput> } }
 
+/** News items carry a strength the user can turn up or down (1 = as written). */
+export function scaleEffect(e: NewsEffect, k: number): NewsEffect {
+  if (k === 1) return e;
+  const mul = (m?: number) => (m == null ? m : 1 + (m - 1) * k);
+  const add = (a?: number) => (a == null ? a : a * k);
+  switch (e.kind) {
+    case "fx": case "fuel": return { ...e, pct: e.pct * k };
+    case "sea": return { ...e, freightMul: 1 + (e.freightMul - 1) * k, riskAdd: add(e.riskAdd) };
+    default: return { ...e, riskAdd: add(e.riskAdd), etaAdd: add(e.etaAdd), capMul: Math.max(0, mul(e.capMul) ?? 1) } as NewsEffect;
+  }
+}
+
 const FUEL_SHARE: Record<Mode, number> = { road: 0.35, reefer: 0.38, rail: 0.18, sea: 0.22 };
 
 export const fa = (n: number, d = 0) => n.toLocaleString("fa-IR", { maximumFractionDigits: d, minimumFractionDigits: 0 });
 
-export function defaultInput(commodity = "BARLEY", month = 4): ScenarioInput {
+export const monthWeight = (m: number) => { const w = Array(12).fill(0); w[m] = 1; return w as number[]; };
+export const wsum = (w: number[]) => w.reduce((a, b) => a + b, 0);
+export const wdot = (w: number[], v: number[]) => w.reduce((a, x, i) => a + x * (v[i] ?? 0), 0);
+
+export function defaultInput(commodity = "BARLEY", month = 4, w = monthWeight(month)): ScenarioInput {
   return {
-    commodity, month, targetKt: monthlyNeed[commodity][month], maxDays: null, maxLanded: null, maxRisk: null,
+    commodity, month, w, targetKt: wdot(w, monthlyNeed[commodity]), maxDays: null, maxLanded: null, maxRisk: null,
     weights: { cost: 0.45, risk: 0.35, time: 0.2 }, requiredGateways: [], excludedGateways: [], excludedFamilies: [],
     headroom: 1.15, overrides: {}, news: [],
   };
@@ -69,16 +87,18 @@ export function adjustRoute(route: Route, inp: ScenarioInput): AdjRoute {
   const o = inp.overrides[route.id] ?? {};
   let freight = route.freight, eta = route.eta, risk = route.risk;
   const peak = Math.max(...route.monthly);
-  let cap = o.capacityKt ?? peak * inp.headroom;
+  let cap = o.capacityKt ?? peak * inp.headroom * wsum(inp.w);
   const kmTot = route.legs.reduce((a, l) => a + l.km, 0) || 1;
   for (const n of inp.news) {
-    const e = n.effect;
+    const e = scaleEffect(n.effect, n.level ?? 1);
     if (e.kind === "fuel") {
       const share = route.legs.reduce((a, l) => a + (l.km / kmTot) * FUEL_SHARE[l.mode], 0);
       freight *= 1 + (e.pct / 100) * share;
     } else if (e.kind === "family" && e.family === route.family) {
       risk += e.riskAdd ?? 0; eta += e.etaAdd ?? 0; cap *= e.capMul ?? 1; freight *= e.freightMul ?? 1;
     } else if (e.kind === "status" && e.status === route.status) {
+      risk += e.riskAdd ?? 0; eta += e.etaAdd ?? 0; cap *= e.capMul ?? 1;
+    } else if (e.kind === "country" && route.countries.includes(e.iso)) {
       risk += e.riskAdd ?? 0; eta += e.etaAdd ?? 0; cap *= e.capMul ?? 1;
     } else if (e.kind === "sea") {
       const seaShare = route.legs.filter((l) => l.mode === "sea").reduce((a, l) => a + l.km, 0) / kmTot;
@@ -97,7 +117,7 @@ export function adjustRoute(route: Route, inp: ScenarioInput): AdjRoute {
   else if (inp.maxLanded != null && landed > inp.maxLanded) excluded = `بهای تمام‌شده ${fa(landed, 1)} دلار؛ سقف شما ${fa(inp.maxLanded)} دلار است`;
   else if (inp.maxRisk != null && risk > inp.maxRisk) excluded = `ریسک ${fa(risk, 2)}؛ سقف شما ${fa(inp.maxRisk, 2)} است`;
   else if (cap <= 0.05) excluded = "ظرفیتی برای این ماه نمانده";
-  return { route, landed, eta, risk, capKt: Math.max(0, cap), planKt: route.monthly[inp.month], excluded, score: 0 };
+  return { route, landed, eta, risk, capKt: Math.max(0, cap), planKt: wdot(inp.w, route.monthly), excluded, score: 0 };
 }
 
 function normalize(v: number, lo: number, hi: number) { return hi - lo < 1e-9 ? 0 : (v - lo) / (hi - lo); }
@@ -138,7 +158,7 @@ export function runScenario(inp: ScenarioInput): ScenarioResult {
   for (const [g, kt] of Object.entries(gwIn)) {
     const links = domLinks.filter((l) => l.gateway === g);
     const sum = links.reduce((a, l) => a + l.annual, 0) || 1;
-    const capKt = links.length ? Math.max(...links.map((l) => l.capacityYear)) / 12 : 0;
+    const capKt = links.length ? (Math.max(...links.map((l) => l.capacityYear)) / 12) * wsum(inp.w) : 0;
     if (capKt && kt > capKt) domesticBottlenecks.push({ gateway: g, loadKt: kt, capKt });
     for (const l of links) {
       const v = (kt * l.annual) / sum;
@@ -157,14 +177,14 @@ export function runScenario(inp: ScenarioInput): ScenarioResult {
     avgLanded: wavg((a) => a.landed), avgEta: wavg((a) => a.eta), avgRisk: wavg((a) => a.risk),
     totalCostMusd: allocations.reduce((a, x) => a + x.kt * x.adj.landed, 0) / 1000,
     fxPct, explanations: [], hubs: hubRes, domesticBottlenecks,
-    pipeline3d: baselineKt(inp) * (3 / 30),
+    pipeline3d: (baselineKt(inp) / Math.max(wsum(inp.w), 1e-6)) * (3 / 30),
   };
   res.explanations = explain(res);
   return res;
 }
 
-export function baselineKt(inp: Pick<ScenarioInput, "commodity" | "month">) {
-  return routes.filter((r) => r.commodity === inp.commodity).reduce((a, r) => a + r.monthly[inp.month], 0);
+export function baselineKt(inp: Pick<ScenarioInput, "commodity" | "w">) {
+  return routes.filter((r) => r.commodity === inp.commodity).reduce((a, r) => a + wdot(inp.w, r.monthly), 0);
 }
 
 /** The plan as recorded in IAPS for that commodity/month, evaluated with the same adjustments. */
@@ -198,7 +218,7 @@ function explain(r: ScenarioResult): Explanation[] {
           action: { label: `سقف را ${fa(Math.ceil(th))} روز کن`, patch: { maxDays: Math.ceil(th) } },
         });
         if (inp.maxDays < fastest.eta)
-          out.push({ tone: "info", title: `تحویل در ${fa(inp.maxDays)} روز فقط از محموله‌های در راه ممکن است`, body: `هیچ مسیر وارداتی زیر ${fa(fastest.eta, 1)} روز نیست. اگر جریان برنامه این ماه یکنواخت برسد، در ${fa(inp.maxDays)} روز آینده حدود ${fa(baselineKt(inp) * (inp.maxDays / 30), 1)} هزار تن از محموله‌هایی که پیش‌تر بارگیری شده‌اند وارد کشور می‌شود. باقی نیاز باید از ذخایر داخلی بیاید.` });
+          out.push({ tone: "info", title: `تحویل در ${fa(inp.maxDays)} روز فقط از محموله‌های در راه ممکن است`, body: `هیچ مسیر وارداتی زیر ${fa(fastest.eta, 1)} روز نیست. اگر جریان برنامه این ماه یکنواخت برسد، در ${fa(inp.maxDays)} روز آینده حدود ${fa((baselineKt(inp) / Math.max(wsum(inp.w), 1e-6)) * (inp.maxDays / 30), 1)} هزار تن از محموله‌هایی که پیش‌تر بارگیری شده‌اند وارد کشور می‌شود. باقی نیاز باید از ذخایر داخلی بیاید.` });
       }
     }
     if (inp.maxLanded != null) {
@@ -264,7 +284,7 @@ export function runDomestic(sc: ScenarioResult, d: DomesticInput): DomesticResul
   const capOf: Record<string, number> = {};
   for (const g of Object.keys(inflow)) {
     const links = domLinks.filter((l) => l.gateway === g);
-    const cap = (links.length ? Math.max(...links.map((l) => l.capacityYear)) / 12 : 0) * ((d.gatewayCapPct[g] ?? 100) / 100);
+    const cap = (links.length ? (Math.max(...links.map((l) => l.capacityYear)) / 12) * wsum(sc.input.w) : 0) * ((d.gatewayCapPct[g] ?? 100) / 100);
     capOf[g] = cap;
     remaining[g] = d.closedGateways.includes(g) ? 0 : Math.min(inflow[g], cap);
   }

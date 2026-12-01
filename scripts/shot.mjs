@@ -16,6 +16,9 @@ for (const s of steps) {
   if (s.eval) await p.evaluate(s.eval).catch((e) => logs.push("eval fail " + e.message.slice(0, 200)));
   if (s.mouse) await p.mouse.move(s.mouse[0], s.mouse[1]);
   if (s.mclick) await p.mouse.click(s.mclick[0], s.mclick[1]);
+  if (s.fill) { await p.locator(s.fill[0]).first().fill(s.fill[1]).catch((e) => logs.push("fill fail " + e.message.slice(0, 120))); await p.keyboard.press("Enter"); }
+  if (s.key) await p.keyboard.press(s.key);
+  if (s.log) logs.push("LOG " + JSON.stringify(await p.evaluate(s.log).catch((e) => "ERR " + e.message)));
   await p.waitForTimeout(s.wait ?? 2500);
   if (s.shot) await p.screenshot({ path: `${out}/${i++}-${s.shot}.png` });
 }

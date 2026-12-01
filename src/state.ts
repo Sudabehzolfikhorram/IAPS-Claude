@@ -1,20 +1,30 @@
 import { create } from "zustand";
 import type { Feature, Polygon } from "geojson";
-import { NEWS } from "./engine/news";
-import { defaultDomestic, defaultInput, runBaseline, runDomestic, runScenario, type DomesticInput, type DomesticResult, type ScenarioInput, type ScenarioResult } from "./engine/scenario";
+import type { DMode } from "./data/model";
+import { monthPeriod, type Period } from "./engine/calendar";
+import { defaultPlan, describeChanges, runPlan, type PlanInput, type PlanResult, type Totals } from "./engine/plan";
 
 export type Theme = "light" | "dark";
 export type Page = "global" | "domestic";
 export type Basemap = "map" | "bluemarble" | "night" | "modis";
 export type Projection = "globe" | "flat" | "tilt";
-export type ColorBy = "mode" | "risk" | "scenario" | "family";
+export type ColorBy = "mode" | "risk" | "scenario" | "commodity";
+export type PanelId = "issues" | "scenario" | "routes" | "events" | "layers" | "saved";
 export type Selection =
   | { kind: "route"; id: string; leg?: number }
+  | { kind: "sample"; id: string }
   | { kind: "country"; iso: string; name?: string }
+  | { kind: "province"; id: string }
   | { kind: "gateway"; id: string }
   | { kind: "hub"; id: string }
   | { kind: "domlink"; id: string }
+  | { kind: "facility"; id: string; name: string; type: string; city: string }
   | null;
+
+export interface Layers { routes: boolean; samples: boolean; daynight: boolean; supply: boolean; cities: boolean; facilities: boolean; faults: boolean }
+export interface Saved { id: string; name: string; at: number; plan: PlanInput; totals: Totals; note: string }
+export interface ChangeNote { id: number; lines: string[]; before: Totals; after: Totals; beforePlan: PlanInput }
+export interface CompareState { label: string; res: PlanResult }
 
 interface State {
   theme: Theme;
@@ -22,34 +32,54 @@ interface State {
   basemap: Basemap;
   projection: Projection;
   colorBy: ColorBy;
-  flow: boolean;
   labels: boolean;
-  modeFilter: Record<"sea" | "rail" | "road" | "reefer", boolean>;
+  animate: boolean;
+  follow: boolean;
+  followHop: number;
+  layers: Layers;
+  modeFilter: Record<DMode, boolean>;
   selection: Selection;
+  history: Selection[];
   area: Feature<Polygon> | null;
   drawing: null | "polygon" | "rectangle" | "circle";
-  sheet: "map" | "scenario" | "insight";
-  compare: boolean;
-  input: ScenarioInput;
-  result: ScenarioResult;
-  baseline: ScenarioResult;
-  dom: DomesticInput;
-  domResult: DomesticResult;
-  newsOn: Record<string, boolean>;
+  panel: PanelId | null;
+  assistant: boolean;
+  focusC: string | null; // one commodity in focus when several are selected
+  plan: PlanInput;
+  res: PlanResult;
+  committed: PlanInput;
+  committedRes: PlanResult;
+  change: ChangeNote | null;
+  compare: CompareState | null;
+  saved: Saved[];
+  mainId: string | null;
   set: (p: Partial<State>) => void;
-  patch: (p: Partial<ScenarioInput>) => void;
-  patchDom: (p: Partial<DomesticInput>) => void;
-  toggleNews: (id: string) => void;
-}
-
-function compute(input: ScenarioInput, dom: DomesticInput) {
-  const result = runScenario(input);
-  return { result, baseline: runBaseline(input), domResult: runDomestic(result, dom) };
+  setPlan: (p: Partial<PlanInput>) => void;
+  select: (s: Selection) => void;
+  back: () => void;
+  commit: () => void;
+  saveScenario: (name: string) => void;
+  loadSaved: (id: string) => void;
+  removeSaved: (id: string) => void;
+  setMain: (id: string | null) => void;
+  compareWith: (target: "before" | "plan" | string) => void;
 }
 
 const initialTheme: Theme = (localStorage.getItem("gz-theme") as Theme) || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
-const input0 = defaultInput("BARLEY", 4);
-const dom0 = defaultDomestic();
+const plan0 = defaultPlan(monthPeriod(4), ["BARLEY"]);
+const res0 = runPlan(plan0);
+
+function loadSaved(): Saved[] {
+  try { return JSON.parse(localStorage.getItem("gz-saved") ?? "[]") as Saved[]; } catch { return []; }
+}
+const persist = (saved: Saved[], mainId: string | null) => { try { localStorage.setItem("gz-saved", JSON.stringify(saved)); localStorage.setItem("gz-main", mainId ?? ""); } catch { /* storage full or blocked */ } };
+
+/** The recorded IAPS plan for the same commodities and period: no events, no edits. */
+export function planOf(p: PlanInput): PlanInput {
+  return { ...defaultPlan(p.period, p.commodities), newsLevel: {}, consolidate: false };
+}
+
+let changeSeq = 0;
 
 export const useApp = create<State>((set, get) => ({
   theme: initialTheme,
@@ -57,38 +87,93 @@ export const useApp = create<State>((set, get) => ({
   basemap: "map",
   projection: "globe",
   colorBy: "mode",
-  flow: true,
   labels: true,
-  modeFilter: { sea: true, rail: true, road: true, reefer: true },
+  animate: false,
+  follow: false,
+  followHop: 0,
+  layers: { routes: true, samples: true, daynight: true, supply: false, cities: true, facilities: true, faults: true },
+  modeFilter: { sea: true, rail: true, road: true, reefer: true, transit: true, air: true },
   selection: null,
+  history: [],
   area: null,
   drawing: null,
-  sheet: "map",
-  compare: false,
-  input: input0,
-  dom: dom0,
-  ...compute(input0, dom0),
-  newsOn: {},
+  panel: "issues",
+  assistant: false,
+  focusC: null,
+  plan: plan0,
+  res: res0,
+  committed: plan0,
+  committedRes: res0,
+  change: null,
+  compare: null,
+  saved: loadSaved(),
+  mainId: localStorage.getItem("gz-main") || null,
   set: (p) => set(p),
-  patch: (p) => {
-    const cur = get().input;
-    let next = { ...cur, ...p };
-    if ((p.commodity && p.commodity !== cur.commodity) || (p.month != null && p.month !== cur.month)) {
-      const d = defaultInput(next.commodity, next.month);
-      next = { ...next, targetKt: d.targetKt, requiredGateways: [], excludedGateways: [], overrides: {} };
+  setPlan: (p) => {
+    const cur = get().plan;
+    const next: PlanInput = { ...cur, ...p };
+    if (p.commodities || p.period) {
+      // Gateway preferences and route edits belong to one commodity set; drop the ones that no longer apply.
       const sel = get().selection;
-      if (sel && (sel.kind === "route" || sel.kind === "domlink")) set({ selection: null });
+      if (sel && (sel.kind === "route" || sel.kind === "domlink")) set({ selection: null, follow: false });
+      if (p.commodities && get().focusC && !p.commodities.includes(get().focusC!)) set({ focusC: null });
     }
-    set({ input: next, ...compute(next, get().dom) });
+    set({ plan: next, res: runPlan(next) });
   },
-  patchDom: (p) => {
-    const dom = { ...get().dom, ...p };
-    set({ dom, domResult: runDomestic(get().result, dom) });
+  select: (s) => {
+    const cur = get().selection;
+    if (JSON.stringify(cur) === JSON.stringify(s)) return;
+    set({ selection: s, history: cur ? [...get().history.slice(-19), cur] : get().history, follow: false, followHop: 0 });
   },
-  toggleNews: (id) => {
-    const newsOn = { ...get().newsOn, [id]: !get().newsOn[id] };
-    const input = { ...get().input, news: NEWS.filter((n) => newsOn[n.id]) };
-    set({ newsOn, input, ...compute(input, get().dom) });
+  back: () => {
+    const h = [...get().history];
+    const prev = h.pop() ?? null;
+    set({ selection: prev, history: h, follow: false, followHop: 0 });
+  },
+  commit: () => {
+    const { committed, plan, committedRes, res } = get();
+    if (committed === plan) return;
+    const lines = describeChanges(committed, plan);
+    // A new commodity set or period is a new question, not an edit: nothing comparable to summarize.
+    if (committed.commodities.join() !== plan.commodities.join() || committed.period.from !== plan.period.from || committed.period.to !== plan.period.to) {
+      set({ committed: plan, committedRes: res, change: null });
+      return;
+    }
+    set({ committed: plan, committedRes: res, change: lines.length ? { id: ++changeSeq, lines, before: committedRes.totals, after: res.totals, beforePlan: committed } : get().change });
+  },
+  saveScenario: (name) => {
+    const { plan, res, saved, mainId } = get();
+    const s: Saved = { id: `s${Date.now().toString(36)}`, name, at: Date.now(), plan, totals: res.totals, note: describeChanges(planOf(plan), plan).slice(0, 3).join("؛ ") };
+    const next = [s, ...saved].slice(0, 12);
+    const m = mainId ?? s.id;
+    persist(next, m);
+    set({ saved: next, mainId: m });
+  },
+  loadSaved: (id) => {
+    const s = get().saved.find((x) => x.id === id);
+    if (!s) return;
+    get().setPlan(s.plan);
+  },
+  removeSaved: (id) => {
+    const saved = get().saved.filter((x) => x.id !== id);
+    const mainId = get().mainId === id ? null : get().mainId;
+    persist(saved, mainId);
+    set({ saved, mainId });
+  },
+  setMain: (id) => { persist(get().saved, id); set({ mainId: id }); },
+  compareWith: (target) => {
+    const st = get();
+    if (target === "before") {
+      const before = st.change?.beforePlan ?? st.committed;
+      set({ compare: { label: "پیش از تغییر", res: runPlan(before, { alternatives: false }) } });
+    } else if (target === "plan") {
+      set({ compare: { label: "برنامه‌ی IAPS", res: runPlan(planOf(st.plan), { alternatives: false }) } });
+    } else {
+      const s = st.saved.find((x) => x.id === target);
+      if (s) set({ compare: { label: s.name, res: runPlan(s.plan, { alternatives: false }) } });
+    }
   },
 }));
 (globalThis as unknown as { __gz: typeof useApp }).__gz = useApp;
+
+export type { Period };
