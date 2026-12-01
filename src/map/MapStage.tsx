@@ -71,6 +71,7 @@ async function addIcons(map: MLMap, p: Pal) {
 }
 
 let lastDrawAt = 0;
+const styleLoaded = (m: MLMap) => !!(m as unknown as { style?: { _loaded?: boolean } }).style?._loaded;
 /** Keeps the camera centred in the free space between the floating columns. */
 /** Smaller screens need a wider view to show the same corridor. */
 const zAdj = () => (window.innerWidth < 768 ? -0.9 : window.innerWidth < 1200 ? -0.35 : 0);
@@ -150,7 +151,7 @@ export function MapStage({ variant = "main", onMap }: { variant?: "main" | "base
 
   useEffect(() => {
     const map = mapRef.current;
-    if (!map || !ready) return;
+    if (!map || !ready || !styleLoaded(map)) return; // a restyle is in flight; style.load re-runs this
     const tilt = projection === "tilt";
     if (tilt) {
       const wantPitch = map.getPitch() < 40;
@@ -172,7 +173,7 @@ export function MapStage({ variant = "main", onMap }: { variant?: "main" | "base
     const p = palette();
     let off = false;
     const cleanups: (() => void)[] = [];
-    const go = () => void addIcons(map, p).then(() => { if (off) return; if (!map.hasImage("i-origin") || !(map as unknown as { style?: { _loaded?: boolean } }).style?._loaded) { setTimeout(go, 120); return; } cleanups.push(setup()); });
+    const go = () => void addIcons(map, p).then(() => { if (off) return; if (!map.hasImage("i-origin") || !styleLoaded(map)) { setTimeout(go, 120); return; } cleanups.push(setup()); });
     go();
     return () => { off = true; cleanups.forEach((f) => f()); };
     function setup() {
@@ -371,6 +372,7 @@ export function MapStage({ variant = "main", onMap }: { variant?: "main" | "base
     drawReady.current = ready;
     if (!drawing) { stopDraw(); map.doubleClickZoom.enable(); return; }
     if (projection !== "flat") { useApp.getState().set({ projection: "flat" }); return; }
+    if (!styleLoaded(map)) return; // re-runs on style.load
     map.doubleClickZoom.disable();
     const brand = toHex(cssColor("--brand"));
     const styles = { fillColor: brand, fillOpacity: 0.12, outlineColor: brand, outlineWidth: 2 } as const;
