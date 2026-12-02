@@ -355,7 +355,7 @@ export function LayersPanel() {
   const L = s.layers;
   const setL = (k: keyof typeof L, v: boolean) => s.set({ layers: { ...L, [k]: v } });
   const proj: [Projection, string, React.ReactNode][] = [["globe", "کره", <Global size={16} color="currentColor" />], ["flat", "دوبعدی", <MapIcon size={16} color="currentColor" />], ["tilt", "سه‌بعدی", <I3DRotate size={16} color="currentColor" />]];
-  const bases: [Basemap, string, string][] = [["map", "نقشه", "CARTO"], ["bluemarble", "ماهواره", "NASA"], ["night", "شب زمین", "NASA"], ["modis", "تصویر دیروز", "MODIS"]];
+  const bases: [Basemap, string, string][] = [["relief", "ناهمواری", "رنگی"], ["map", "نقشه", "CARTO"], ["bluemarble", "ماهواره", "NASA"], ["night", "شب زمین", "NASA"], ["modis", "تصویر دیروز", "MODIS"]];
   const colors: [ColorBy, string][] = [["mode", "نوع حمل"], ["commodity", "کالا"], ["risk", "ریسک"], ["scenario", "سهم سناریو"]];
   return (
     <>

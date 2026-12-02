@@ -6,7 +6,7 @@ import { defaultPlan, describeChanges, runPlan, type PlanInput, type PlanResult,
 
 export type Theme = "light" | "dark";
 export type Page = "global" | "domestic";
-export type Basemap = "map" | "bluemarble" | "night" | "modis";
+export type Basemap = "relief" | "map" | "bluemarble" | "night" | "modis";
 export type Projection = "globe" | "flat" | "tilt";
 export type ColorBy = "mode" | "risk" | "scenario" | "commodity";
 export type PanelId = "issues" | "scenario" | "routes" | "events" | "layers" | "saved";
@@ -84,11 +84,11 @@ let changeSeq = 0;
 export const useApp = create<State>((set, get) => ({
   theme: initialTheme,
   page: "global",
-  basemap: "map",
+  basemap: "relief",
   projection: "globe",
   colorBy: "mode",
   labels: true,
-  animate: false,
+  animate: true,
   follow: false,
   followHop: 0,
   layers: { routes: true, samples: true, daynight: true, supply: false, cities: true, facilities: true, faults: true },
@@ -177,3 +177,4 @@ export const useApp = create<State>((set, get) => ({
 (globalThis as unknown as { __gz: typeof useApp }).__gz = useApp;
 
 export type { Period };
+

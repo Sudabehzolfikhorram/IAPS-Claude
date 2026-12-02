@@ -51,6 +51,15 @@ async function raster(s: string, w: number, h: number): Promise<ImageData> {
   return ctx.getImageData(0, 0, w, h);
 }
 
+/** Top-down vehicles, nose pointing north; the map rotates them along the track. */
+const vShadow = `<defs><filter id="v" x="-50%" y="-50%" width="200%" height="200%"><feDropShadow dx="0" dy="1.5" stdDeviation="1.8" flood-color="#06040f" flood-opacity=".45"/></filter></defs>`;
+const vShip = (c: string) => svg(40, 80, `${vShadow}<g filter="url(#v)"><path d="M20 3C27 12 29 22 29 34V70q0 5-5 5H16q-5 0-5-5V34C11 22 13 12 20 3Z" fill="#f7f5ef" stroke="#1d2433" stroke-width="1.6"/></g>
+  <rect x="14.5" y="24" width="11" height="7" rx="1" fill="${c}"/><rect x="14.5" y="33" width="11" height="7" rx="1" fill="#e8590c"/><rect x="14.5" y="42" width="11" height="7" rx="1" fill="${c}"/><rect x="14.5" y="51" width="11" height="7" rx="1" fill="#2b8a3e"/>
+  <rect x="13.5" y="61" width="13" height="9" rx="2" fill="#1d2433"/>`);
+const vTrain = (c: string) => svg(24, 80, `${vShadow}<g filter="url(#v)"><rect x="5" y="3" width="14" height="22" rx="5" fill="${c}" stroke="#fff" stroke-width="1.6"/><rect x="5" y="28" width="14" height="22" rx="2.5" fill="${c}" stroke="#fff" stroke-width="1.6"/><rect x="5" y="53" width="14" height="22" rx="2.5" fill="${c}" stroke="#fff" stroke-width="1.6"/></g><rect x="8" y="7" width="8" height="4" rx="1.5" fill="#fff" opacity=".85"/>`);
+const vTruck = (c: string) => svg(24, 52, `${vShadow}<g filter="url(#v)"><rect x="5" y="3" width="14" height="11" rx="3.5" fill="#fff" stroke="${c}" stroke-width="2"/><rect x="4" y="16" width="16" height="32" rx="2.5" fill="${c}" stroke="#fff" stroke-width="1.6"/></g>`);
+const vPlane = (c: string) => svg(56, 56, `${vShadow}<g filter="url(#v)" transform="translate(4 4) scale(2)">${G.plane.replace(`fill="${W}"`, `fill="${c}" stroke="#fff" stroke-width=".8"`)}</g>`);
+
 export async function addMarkers(map: MLMap, p: MarkerPal, dark: boolean) {
   const GW = dark ? "#5b3fd6" : "#2b1b66";
   const set: [string, string, number, number][] = [
@@ -65,6 +74,7 @@ export async function addMarkers(map: MLMap, p: MarkerPal, dark: boolean) {
     ["m-fac-m", tile("#9a3c6e", G.market), 44, 44],
   ];
   for (const [m, col] of Object.entries({ sea: p.sea, rail: p.rail, road: p.road, reefer: p.reefer, transit: p.transit, air: p.air })) set.push([`m-hop-${m}`, diamond(col, MODE_GLYPH[m]), 48, 48]);
+  set.push(["v-sea", vShip(p.sea), 40, 80], ["v-rail", vTrain(p.rail), 24, 80], ["v-transit", vTrain(p.transit), 24, 80], ["v-road", vTruck(p.road), 24, 52], ["v-reefer", vTruck(p.reefer), 24, 52], ["v-air", vPlane(p.air), 56, 56]);
   for (let b = 0; b <= 10; b++) {
     const pct = b / 10, col = pct >= 0.98 ? p.ok : pct >= 0.8 ? p.warn : p.bad;
     set.push([`m-hub-${b}`, gauge(pct, col, dark ? "#1b1830" : "#ffffff"), 64, 64]);

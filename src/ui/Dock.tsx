@@ -1,8 +1,20 @@
 import { useEffect, useRef, useState } from "react";
-import { Global, Map, I3DRotate, Shapes, RecordCircle, Trash, ExportSquare, DocumentDownload, Gallery, Code, Printer, TextBlock, Activity, Stop, ArrowUp2, InfoCircle } from "iconsax-reactjs";
+import { Global, Map, I3DRotate, Shapes, RecordCircle, Trash, ExportSquare, DocumentDownload, Gallery, Code, Printer, TextBlock, Activity, Stop, ArrowUp2, InfoCircle, Location } from "iconsax-reactjs";
 import { commodityFa, DMODES_ALL, modeFa } from "../data/model";
 import { useApp, type Projection } from "../state";
 import { exportCsv, exportJson, exportPng } from "./exporters";
+import { IRAN_VIEW, WORLD_VIEW } from "../map/MapStage";
+import type { Map as MLMap } from "maplibre-gl";
+
+/** Quick jump to Iran or back out to the world, keeping the current 3D tilt. */
+function flyView(v: { center: [number, number]; zoom: number }, pitch: number) {
+  const m = (window as unknown as { __gzMap?: Record<string, MLMap> }).__gzMap?.main;
+  if (!m) return;
+  const st = useApp.getState();
+  if (st.selection) st.select(null);
+  const adj = window.innerWidth < 768 ? -0.9 : window.innerWidth < 1200 ? -0.35 : 0;
+  m.flyTo({ center: v.center, zoom: v.zoom + adj, pitch: st.projection === "flat" ? 0 : st.projection === "tilt" ? 55 : pitch, bearing: 0, duration: 2200, curve: 1.3, essential: true });
+}
 
 const PROJ: [Projection, string, typeof Global][] = [["globe", "کره", Global], ["flat", "دوبعدی", Map], ["tilt", "سه‌بعدی", I3DRotate]];
 
@@ -59,6 +71,10 @@ export function Dock() {
   return (
     <div className="gz-dock island no-print pointer-events-auto absolute inset-x-0 bottom-3 z-20 mx-auto flex h-13 w-fit max-w-[calc(100vw-16px)] items-center gap-1 px-1.5" style={{ ["--radius" as string]: "999px", height: 52 }}>
       <ViewSwitch />
+      <div role="group" aria-label="پرش سریع" className="flex items-center gap-0.5 rounded-full bg-control p-0.5">
+        <button className="btn h-8!" title="نمای ایران" onClick={() => flyView(IRAN_VIEW, 40)}><Location size={15} color="currentColor" />ایران</button>
+        <button className="btn h-8!" title="نمای جهان" onClick={() => flyView(WORLD_VIEW, 20)}><Global size={15} color="currentColor" />جهان</button>
+      </div>
       <span className="h-6 w-px bg-line-strong" />
       <button className="btn" aria-pressed={s.animate} title="حرکت جریان‌ها روی مسیر" onClick={() => s.set({ animate: !s.animate })}><Activity size={16} color="currentColor" /><span className="max-md:hidden">{s.animate ? "حرکت روشن" : "حرکت جریان"}</span></button>
       <span className="h-6 w-px bg-line-strong" />

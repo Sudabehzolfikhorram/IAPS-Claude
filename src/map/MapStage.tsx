@@ -11,9 +11,9 @@ import { SAMPLE_FLOWS, sampleCoords } from "../data/samples";
 import { cities, facilities, provinces } from "../data/iran";
 import type { PlanResult } from "../engine/plan";
 import { useApp, type ColorBy, type Projection } from "../state";
-import { buildDomestic, buildGlobal, pointAt, routeBounds, routeTrack, track, type Built, type Track } from "./features";
+import { buildDomestic, buildGlobal, pointAt, revealLines, routeBounds, routeTrack, track, type Built, type Track } from "./features";
 import { loadMapFonts, MAP_FONT } from "./fonts";
-import { buildStyle, cssColor, MAP_COLORS, TERRAIN_TILES } from "./style";
+import { buildStyle, cssColor, demOnline, ensureLocalDem, LOCAL_DEM, MAP_COLORS, TERRAIN_TILES } from "./style";
 import { addMarkers } from "./markers";
 import { nightShade } from "./daynight";
 import { ModeIcon } from "../ui/icons";
@@ -43,6 +43,11 @@ function lineColor(by: ColorBy, p: Pal, commodities: string[]): maplibregl.Expre
 }
 
 let lastDrawAt = 0;
+/** While lines draw in, moving traffic waits so nothing runs ahead of its route. */
+const reveal = { until: 0 };
+let introDone = false;
+export const IRAN_VIEW = { center: [53.6, 32.4] as [number, number], zoom: 4.6 };
+export const WORLD_VIEW = { center: [48, 27] as [number, number], zoom: 2.35 };
 const styleLoaded = (m: MLMap) => !!(m as unknown as { style?: { _loaded?: boolean } }).style?._loaded;
 const alive = (m: MLMap) => !!(m as unknown as { style?: unknown }).style;
 const zAdj = () => (window.innerWidth < 768 ? -0.9 : window.innerWidth < 1200 ? -0.35 : 0);
@@ -74,8 +79,9 @@ export function MapStage({ variant = "main", res: resProp, onMap }: { variant?: 
   const [dataTick, setDataTick] = useState(0);
   const drawRef = useRef<TerraDraw | null>(null);
   const drawReady = useRef(0);
-  const flownPage = useRef<string | null>(null);
+  const flownPage = useRef<string | null>(variant === "main" && !introDone ? "global" : null);
   const applied = useRef("");
+  const lastReveal = useRef("");
 
   const theme = useApp((s) => s.theme), basemap = useApp((s) => s.basemap), projection = useApp((s) => s.projection);
   const page = useApp((s) => s.page), colorBy = useApp((s) => s.colorBy), animate = useApp((s) => s.animate), labels = useApp((s) => s.labels);
@@ -96,13 +102,25 @@ export function MapStage({ variant = "main", res: resProp, onMap }: { variant?: 
       applied.current = `${st.theme}|${st.basemap}`;
       if (dead) return;
       map = new maplibregl.Map({
-        container: el.current!, style, center: [52, 38.5], zoom: 3.75 + zAdj(), minZoom: 1.2, maxZoom: 15, attributionControl: { compact: true },
+        container: el.current!, style, ...(variant === "main" && !introDone ? { center: [-25, 18] as [number, number], zoom: 1.25 } : { center: [52, 38.5] as [number, number], zoom: 3.75 + zAdj() }), minZoom: 1.2, maxZoom: 15, attributionControl: { compact: true },
         canvasContextAttributes: { preserveDrawingBuffer: true }, fadeDuration: 120, renderWorldCopies: false, pixelRatio: Math.min(window.devicePixelRatio || 1, 2),
       });
       mapRef.current = map;
       const g = window as unknown as { __gzMap: Record<string, MLMap> };
       g.__gzMap ??= {} as Record<string, MLMap>;
       g.__gzMap[variant] = map;
+      if (variant === "main" && !introDone) {
+        introDone = true;
+        const intro = () => {
+          const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+          const target = { center: [55, 33] as [number, number], zoom: 3.45 + zAdj(), pitch: useApp.getState().projection === "flat" ? 0 : 32, bearing: -6 };
+          if (reduce) { map.jumpTo(target); return; }
+          // Arrive from space: a slow turn of the globe, then settle over the corridors.
+          map.easeTo({ center: [12, 24], zoom: 1.55, duration: 1800, easing: (x) => x * (2 - x) });
+          setTimeout(() => { if (alive(map)) map.flyTo({ ...target, duration: 3800, curve: 1.2, essential: true }); }, 1750);
+        };
+        map.once("style.load", () => setTimeout(intro, 350));
+      }
       map.on("style.load", () => {
         // The projection lives outside the style so view switches never reload it.
         try { map.setProjection(projSpec(useApp.getState().projection)); } catch { /* ignore */ }
@@ -152,16 +170,22 @@ export function MapStage({ variant = "main", res: resProp, onMap }: { variant?: 
     if (!map || !ready || !styleLoaded(map)) return;
     try { map.setProjection(projSpec(projection)); } catch { /* ignore */ }
     if (projection === "tilt") {
-      if (!map.getSource("gz-dem")) map.addSource("gz-dem", { type: "raster-dem", tiles: [TERRAIN_TILES], encoding: "terrarium", tileSize: 256, maxzoom: 10 });
-      try { map.setTerrain({ source: "gz-dem", exaggeration: 4 }); } catch { /* terrain unsupported on this GPU */ }
-      if (!map.getLayer("gz-hill")) map.addLayer({ id: "gz-hill", type: "hillshade", source: "gz-dem", maxzoom: 11, paint: { "hillshade-exaggeration": 0.3, "hillshade-shadow-color": theme === "dark" ? "#000" : "#6d5f8f" } }, map.getStyle().layers.find((l) => l.type === "symbol")?.id);
-      if (map.getPitch() < 40) map.easeTo({ pitch: 55, bearing: -15, duration: 1200 });
+      let dead = false;
+      void demOnline().then((online) => {
+        if (dead || !styleLoaded(map) || useApp.getState().projection !== "tilt") return;
+        if (!online) ensureLocalDem();
+        if (!map.getSource("gz-dem")) map.addSource("gz-dem", online ? { type: "raster-dem", tiles: [TERRAIN_TILES], encoding: "terrarium", tileSize: 256, maxzoom: 10 } : { type: "raster-dem", tiles: [LOCAL_DEM], encoding: "terrarium", tileSize: 256, maxzoom: 2 });
+        try { map.setTerrain({ source: "gz-dem", exaggeration: online ? 4 : 6 }); } catch { /* terrain unsupported on this GPU */ }
+        if (!map.getLayer("gz-hill") && basemap !== "relief") map.addLayer({ id: "gz-hill", type: "hillshade", source: "gz-dem", maxzoom: 11, paint: { "hillshade-exaggeration": 0.3, "hillshade-shadow-color": theme === "dark" ? "#000" : "#6d5f8f" } }, map.getStyle().layers.find((l) => l.type === "symbol")?.id);
+        if (map.getPitch() < 40) map.easeTo({ pitch: 55, bearing: -15, duration: 1200 });
+      });
+      return () => { dead = true; };
     } else {
       try { map.setTerrain(null); } catch { /* ignore */ }
       if (map.getLayer("gz-hill")) map.removeLayer("gz-hill");
       if (map.getPitch() > 1) map.easeTo({ pitch: 0, bearing: 0, duration: 800 });
     }
-  }, [ready, projection, theme]);
+  }, [ready, projection, theme, basemap]);
 
   // ── Overlay layers (re-added after every style load) ──
   useEffect(() => {
@@ -169,7 +193,7 @@ export function MapStage({ variant = "main", res: resProp, onMap }: { variant?: 
     if (!m0 || !ready) return;
     const map: MLMap = m0;
     const p = palette();
-    const dark = theme === "dark" || basemap !== "map";
+    const dark = theme === "dark" || (basemap !== "map" && basemap !== "relief");
     let off = false;
     const cleanups: (() => void)[] = [];
     const go = () => void addMarkers(map, p, dark).catch(() => undefined).then(() => {
@@ -182,7 +206,7 @@ export function MapStage({ variant = "main", res: resProp, onMap }: { variant?: 
     function setup() {
       const add = (id: string, data: GeoJSON.GeoJSON = EMPTY) => { if (!map.getSource(id)) map.addSource(id, { type: "geojson", data }); };
       add("gz-night", nightShade());
-      if (!map.getSource("gz-prov")) map.addSource("gz-prov", { type: "geojson", data: provinces as unknown as GeoJSON.GeoJSON, generateId: true }); add("gz-lines"); add("gz-nodes"); add("gz-faults"); add("gz-dots"); add("gz-area");
+      if (!map.getSource("gz-prov")) map.addSource("gz-prov", { type: "geojson", data: provinces as unknown as GeoJSON.GeoJSON, generateId: true }); add("gz-lines"); add("gz-nodes"); add("gz-faults"); add("gz-dots"); add("gz-veh"); add("gz-area");
       add("gz-cities", { type: "FeatureCollection", features: cities.map((c, i) => ({ type: "Feature", id: i, geometry: { type: "Point", coordinates: c.ll }, properties: { name: c.fa, cap: c.cap ? 1 : 0, prov: c.prov } })) } as GeoJSON.GeoJSON);
       add("gz-fac", { type: "FeatureCollection", features: facilities.map((f) => ({ type: "Feature", geometry: { type: "Point", coordinates: f.ll }, properties: { id: f.id, name: f.name, t: f.type, city: f.city } })) } as GeoJSON.GeoJSON);
       const firstSymbol = map.getStyle().layers.find((l) => l.type === "symbol" && !l.id.startsWith("gz-"))?.id;
@@ -198,11 +222,15 @@ export function MapStage({ variant = "main", res: resProp, onMap }: { variant?: 
       L({ id: "gz-area-fill", type: "fill", source: "gz-area", paint: { "fill-color": p.brand, "fill-opacity": 0.08 } });
       L({ id: "gz-area-line", type: "line", source: "gz-area", paint: { "line-color": p.brand, "line-width": 1.5, "line-dasharray": [2, 2] } });
       const width: maplibregl.ExpressionSpecification = ["*", ["case", ["==", ["get", "sample"], 1], 0.7, 1], ["interpolate", ["linear"], ["get", "w"], 0, 1.4, 20, 2.6, 80, 4.6, 250, 8]];
+      // Glow under every live flow; brighter on the picked one. Reads on the relief map in both themes.
+      L({ id: "gz-lines-glow", type: "line", source: "gz-lines", filter: ["==", ["get", "dim"], 0], layout: { "line-cap": "round", "line-join": "round" }, paint: {
+        "line-color": lineColor(colorBy, p, useApp.getState().plan.commodities), "line-width": ["+", width, ["case", ["==", ["get", "sel"], 1], 18, 9]], "line-blur": ["case", ["==", ["get", "sel"], 1], 10, 6], "line-offset": ["get", "off"],
+        "line-opacity": ["case", ["==", ["get", "sel"], 1], 0.9, ["==", ["coalesce", ["get", "rel"], 0], 1], 0.22, 0.42] } });
       L({ id: "gz-lines-casing", type: "line", source: "gz-lines", filter: ["==", ["get", "dim"], 0], layout: { "line-cap": "round", "line-join": "round" }, paint: {
-        "line-color": dark ? "rgba(5,3,15,0.7)" : "rgba(255,255,255,0.95)", "line-width": ["+", width, 3], "line-offset": ["get", "off"] } });
+        "line-color": dark ? "rgba(5,3,15,0.55)" : "rgba(255,255,255,0.75)", "line-width": ["+", width, 1.6], "line-offset": ["get", "off"], "line-opacity": ["case", ["==", ["coalesce", ["get", "rel"], 0], 1], 0.5, 1] } });
       L({ id: "gz-lines", type: "line", source: "gz-lines", layout: { "line-cap": "round", "line-join": "round" }, paint: {
         "line-color": lineColor(colorBy, p, useApp.getState().plan.commodities), "line-width": width, "line-offset": ["get", "off"],
-        "line-opacity": ["case", ["==", ["get", "dim"], 1], 0.12, ["==", ["get", "sample"], 1], ["case", ["==", ["get", "sel"], 1], 0.95, 0.4], ["==", ["get", "used"], 0], 0.45, 0.95] } });
+        "line-opacity": ["case", ["==", ["get", "dim"], 1], 0.12, ["==", ["get", "sel"], 1], 1, ["==", ["coalesce", ["get", "rel"], 0], 1], 0.55, ["==", ["get", "sample"], 1], 0.72, ["==", ["get", "used"], 0], 0.45, 0.95] } });
       L({ id: "gz-lines-air", type: "line", source: "gz-lines", filter: ["==", ["get", "dm"], "air"], layout: { "line-cap": "round" }, paint: { "line-color": dark ? "#0b0a14" : "#ffffff", "line-width": 1.2, "line-dasharray": [2, 3], "line-opacity": ["case", ["==", ["get", "dim"], 1], 0.1, 0.9] } });
       // Faults: a red glow under a dashed core, like a broken circuit.
       L({ id: "gz-fault-glow", type: "line", source: "gz-lines", filter: ["all", ["==", ["get", "fault"], 1], ["==", ["get", "dim"], 0]], layout: { "line-cap": "round", "line-join": "round" }, paint: { "line-color": p.bad, "line-width": ["+", width, 9], "line-blur": 6, "line-opacity": 0.45, "line-offset": ["get", "off"] } });
@@ -212,7 +240,12 @@ export function MapStage({ variant = "main", res: resProp, onMap }: { variant?: 
       L({ id: "gz-dots", type: "circle", source: "gz-dots", paint: {
         "circle-radius": ["interpolate", ["linear"], ["zoom"], 2, ["*", ["get", "r"], 0.8], 6, ["*", ["get", "r"], 1.3]],
         "circle-color": ["match", ["get", "dm"], "sea", p.sea, "rail", p.rail, "road", p.road, "reefer", p.reefer, "transit", p.transit, "air", p.air, p.brand],
-        "circle-opacity": ["get", "a"], "circle-stroke-color": "rgba(255,255,255,0.95)", "circle-stroke-width": ["case", [">", ["get", "a"], 0.9], 1.2, 0], "circle-pitch-alignment": "map" } });
+        "circle-opacity": ["get", "a"], "circle-blur": ["get", "b"], "circle-stroke-color": "rgba(255,255,255,0.95)", "circle-stroke-width": ["case", [">", ["get", "a"], 0.9], 1.2, 0], "circle-pitch-alignment": "map" } });
+      L({ id: "gz-veh", type: "symbol", source: "gz-veh", layout: {
+        "icon-image": ["concat", "v-", ["get", "dm"]], "icon-rotate": ["get", "rot"], "icon-rotation-alignment": "map", "icon-pitch-alignment": "map",
+        "icon-allow-overlap": true, "icon-ignore-placement": true,
+        "icon-size": ["interpolate", ["linear"], ["zoom"], 1.5, ["*", ["get", "s"], 0.42], 4, ["*", ["get", "s"], 0.7], 7, ["*", ["get", "s"], 1]] } as maplibregl.SymbolLayerSpecification["layout"],
+        paint: { "icon-opacity": ["get", "a"] } });
       // Cities and sample facilities appear as you zoom in.
       L({ id: "gz-city-dot", type: "circle", source: "gz-cities", minzoom: 4.6, filter: ["==", ["get", "cap"], 1], paint: { "circle-radius": 4, "circle-color": dark ? "#e9e4ff" : "#3b2f63", "circle-stroke-color": dark ? "#120f22" : "#fff", "circle-stroke-width": 1.2 } });
       L({ id: "gz-town-dot", type: "circle", source: "gz-cities", minzoom: 6.6, filter: ["==", ["get", "cap"], 0], paint: { "circle-radius": ["case", ["==", ["get", "cap"], 1], 4, 2.6], "circle-color": dark ? "#e9e4ff" : "#3b2f63", "circle-stroke-color": dark ? "#120f22" : "#fff", "circle-stroke-width": 1.2, "circle-opacity": ["interpolate", ["linear"], ["zoom"], 6.6, 0, 7.2, 1] } });
@@ -299,11 +332,28 @@ export function MapStage({ variant = "main", res: resProp, onMap }: { variant?: 
     if (!layers.routes) { b.lines.features = b.lines.features.filter((f) => f.properties?.sample); b.tracks = b.tracks.filter((t) => t.id.startsWith("S")); }
     if (!layers.faults) b.faults.features = [];
     builtRef.current = b;
-    (map.getSource("gz-lines") as GeoJSONSource).setData(b.lines);
+    const revealKey = `${page}|${selection?.kind ?? ""}:${(selection as { id?: string } | null)?.id ?? ""}|${dataTick}`;
+    const src = map.getSource("gz-lines") as GeoJSONSource;
+    let raf = 0;
+    const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const pickChanged = lastReveal.current !== revealKey;
+    lastReveal.current = revealKey;
+    if (pickChanged && !reduce) {
+      const dur = selection ? 1300 : 2400, t0 = performance.now();
+      reveal.until = t0 + dur;
+      const step = (now: number) => {
+        const k = Math.min(1, (now - t0) / dur), e = 1 - (1 - k) ** 3;
+        src.setData(revealLines(b.lines, e));
+        if (k < 1) raf = requestAnimationFrame(step);
+      };
+      src.setData(revealLines(b.lines, 0));
+      raf = requestAnimationFrame(step);
+    } else src.setData(b.lines);
     (map.getSource("gz-nodes") as GeoJSONSource | undefined)?.setData(b.nodes);
     (map.getSource("gz-faults") as GeoJSONSource | undefined)?.setData(b.faults);
     (map.getSource("gz-area") as GeoJSONSource | undefined)?.setData(area ?? EMPTY);
     if (map.getLayer("gz-lines")) map.setPaintProperty("gz-lines", "line-color", lineColor(colorBy, palette(), res.input.commodities));
+    if (map.getLayer("gz-lines-glow")) map.setPaintProperty("gz-lines-glow", "line-color", lineColor(colorBy, palette(), res.input.commodities));
     // Province supply versus demand
     const p = palette();
     const hubPct = Object.fromEntries(res.dom.hubs.map((h) => [h.hub, h.pct]));
@@ -320,6 +370,7 @@ export function MapStage({ variant = "main", res: resProp, onMap }: { variant?: 
     vis("gz-night", layers.daynight && page === "global");
     vis("gz-city-dot", layers.cities); vis("gz-town-dot", layers.cities); vis("gz-city-label", layers.cities);
     vis("gz-fac", layers.facilities);
+    return () => cancelAnimationFrame(raf);
   }, [ready, dataTick, page, res, selection, modeFilter, area, colorBy, layers, focusC]);
 
   // ── Camera on page / selection ──
@@ -339,7 +390,7 @@ export function MapStage({ variant = "main", res: resProp, onMap }: { variant?: 
     provSel(map, selection?.kind === "province" ? selection.id : null);
     if (!selection) return;
     const pad = { top: 150, bottom: 300, left: viewPad().left + 20, right: viewPad().right + 20 };
-    const fit = (b: [[number, number], [number, number]], maxZoom: number) => { try { map.fitBounds(b, { padding: pad, duration: 1400, maxZoom }); } catch { /* padding larger than the map on tiny screens */ } };
+    const fit = (b: [[number, number], [number, number]], maxZoom: number) => { if (b[1][0] - b[0][0] > 100) { map.flyTo({ center: [(b[0][0] + b[1][0]) / 2, Math.max(-35, Math.min(45, (b[0][1] + b[1][1]) / 2))], zoom: 1.75 + zAdj(), pitch: 0, duration: 1800, essential: true }); return; } try { map.fitBounds(b, { padding: pad, duration: 1400, maxZoom }); } catch { /* padding larger than the map on tiny screens */ } };
     if (selection.kind === "route") { const r = routes.find((x) => x.id === selection.id); if (r) fit(routeBounds(r), 6); }
     if (selection.kind === "sample") { const s = SAMPLE_FLOWS.find((x) => x.id === selection.id); if (s) fit(routeBounds({ coords: s.legs.flatMap((l) => sampleCoords(l)) }), 5); }
     if (selection.kind === "domlink") { const r = domLinks.find((x) => x.id === selection.id); if (r) fit(routeBounds(r), 7); }
@@ -371,9 +422,10 @@ export function MapStage({ variant = "main", res: resProp, onMap }: { variant?: 
       v.className = "vehicle";
       vehicle = new maplibregl.Marker({ element: v }).setLngLat(ft.coords[0]).addTo(map);
     }
-    if (!animate && !vehicle) { dots()?.setData(EMPTY); return () => undefined; }
-    let raf = 0, last = 0, lastMode: string | null = null, lastHop = -1, lastCam = 0;
+    if (!animate && !vehicle) { dots()?.setData(EMPTY); (map.getSource("gz-veh") as GeoJSONSource | undefined)?.setData(EMPTY); return () => undefined; }
+    let raf = 0, lastMode: string | null = null, lastHop = -1, lastCam = 0;
     const start = performance.now();
+    const veh = () => map.getSource("gz-veh") as GeoJSONSource | undefined;
     // Follow: move along the track, then wait a beat at each hop so the hand-off is readable.
     const plan = ft ? (() => {
       const segs: { t0: number; t1: number; f0: number; f1: number; hop: number }[] = [];
@@ -388,30 +440,42 @@ export function MapStage({ variant = "main", res: resProp, onMap }: { variant?: 
       segs.push({ t0: t, t1: t + 2.5, f0: 1, f1: 1, hop: ft!.hops.length - 1 });
       return { segs, total: t + 2.5 };
     })() : null;
+    let shown = false;
     const tick = (now: number) => {
       raf = requestAnimationFrame(tick);
-      if (now - last < 33) return;
-      last = now;
       const t = (now - start) / 1000;
       const b = builtRef.current;
       if (animate && b && !reduce) {
-        const feats: GeoJSON.Feature[] = [];
-        for (const tr of b.tracks) {
-          const dom = tr.modes[Math.floor(tr.modes.length / 2)] ?? "rail";
-          const m = PER_MODE[dom];
-          const speed = m.speed / Math.max(6, tr.km * 1.4);
-          const heads = Math.max(1, Math.min(m.heads + Math.round(Math.sqrt(tr.kt) / 4), 7));
-          for (let i = 0; i < heads; i++) {
-            const f = (t * speed + i / heads) % 1;
-            for (let k = 0; k < m.trail; k++) {
-              const fk = f - k * m.gap * (dom === "rail" || dom === "transit" ? 1 : 1.6);
-              if (fk < 0) break;
-              const pt = pointAt(tr, fk);
-              feats.push({ type: "Feature", geometry: { type: "Point", coordinates: pt.ll }, properties: { dm: pt.mode, a: dom === "rail" || dom === "transit" ? 1 - k * 0.06 : 1 - k / m.trail, r: k === 0 ? m.r : m.r * (dom === "rail" || dom === "transit" ? 0.95 : 0.7) } });
+        if (now < reveal.until) { if (shown) { dots()?.setData(EMPTY); veh()?.setData(EMPTY); shown = false; } }
+        else {
+          shown = true;
+          const fade = Math.min(1, (now - reveal.until) / 600);
+          const feats: GeoJSON.Feature[] = [], cars: GeoJSON.Feature[] = [];
+          for (const tr of b.tracks) {
+            const dom = tr.modes[Math.floor(tr.modes.length / 2)] ?? "rail";
+            const m = PER_MODE[dom];
+            const speed = m.speed / Math.max(6, tr.km * 1.4);
+            const heads = Math.max(1, Math.min(m.heads + Math.round(Math.sqrt(tr.kt) / 4), 7));
+            for (let i = 0; i < heads; i++) {
+              const f = (t * speed + i / heads) % 1;
+              // Ease in and out at the ends so traffic leaves and arrives softly.
+              const edge = Math.min(1, f / 0.04, (1 - f) / 0.04) * fade;
+              const head = pointAt(tr, f);
+              const vehicleHere = i === 0 || head.mode === "sea";
+              if (vehicleHere) cars.push({ type: "Feature", geometry: { type: "Point", coordinates: head.ll }, properties: { dm: head.mode, rot: head.bearing, a: edge, s: head.mode === "sea" ? 1 : head.mode === "air" ? 0.8 : 0.75 } });
+              const trail = m.trail * 3;
+              for (let k = vehicleHere ? 2 : 0; k < trail; k++) {
+                const fk = f - k * (m.gap / 3) * (dom === "rail" || dom === "transit" ? 1 : 1.6);
+                if (fk < 0) break;
+                const pt = k ? pointAt(tr, fk) : head;
+                const fall = 1 - k / trail;
+                feats.push({ type: "Feature", geometry: { type: "Point", coordinates: pt.ll }, properties: { dm: pt.mode, a: fall * fall * edge, b: k ? 0.6 : 0, r: (k === 0 ? m.r : m.r * (0.35 + 0.6 * fall)) } });
+              }
             }
           }
+          dots()?.setData({ type: "FeatureCollection", features: feats });
+          veh()?.setData({ type: "FeatureCollection", features: cars });
         }
-        dots()?.setData({ type: "FeatureCollection", features: feats });
       }
       if (ft && vehicle && plan) {
         const tt = reduce ? plan.total * 0.5 : t % plan.total;
@@ -432,8 +496,8 @@ export function MapStage({ variant = "main", res: resProp, onMap }: { variant?: 
       }
     };
     raf = requestAnimationFrame(tick);
-    return () => { cancelAnimationFrame(raf); vehicle?.remove(); if (alive(map)) dots()?.setData(EMPTY); };
-  }, [ready, animate, follow, selection, page, variant]);
+    return () => { cancelAnimationFrame(raf); vehicle?.remove(); if (alive(map)) { dots()?.setData(EMPTY); veh()?.setData(EMPTY); } };
+  }, [ready, animate, follow, selection, page, variant, dataTick]);
 
   // ── Area drawing (2D only; switching the projection is instant, no reload) ──
   useEffect(() => {

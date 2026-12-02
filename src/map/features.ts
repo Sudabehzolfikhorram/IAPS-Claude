@@ -28,7 +28,7 @@ export function pointAt(t: Track, f: number): { ll: LngLat; mode: DMode; bearing
   const a = t.coords[lo], b = t.coords[hi];
   const seg = t.cum[hi] - t.cum[lo] || 1;
   const s = Math.min(1, Math.max(0, (target - t.cum[lo]) / seg));
-  return { ll: [a[0] + (b[0] - a[0]) * s, a[1] + (b[1] - a[1]) * s], mode: t.modes[hi], bearing: (Math.atan2(b[0] - a[0], b[1] - a[1]) * 180) / Math.PI };
+  return { ll: [a[0] + (b[0] - a[0]) * s, a[1] + (b[1] - a[1]) * s], mode: t.modes[hi], bearing: (Math.atan2((b[0] - a[0]) * Math.cos((a[1] * Math.PI) / 180), b[1] - a[1]) * 180) / Math.PI };
 }
 
 export interface Built {
@@ -53,6 +53,25 @@ export function buildGlobal(res: PlanResult, sel: Selection, modes: Record<DMode
   };
   const cs = res.input.commodities;
   const focusRoute = sel?.kind === "route" ? sel.id : null;
+  const focusSample = sel?.kind === "sample" ? sel.id : null;
+  // When one flow is picked, everything else leaves the map except the flows that depend on it:
+  // the same commodity through the same gateway, loading port or a shared hand-off point.
+  const keep = (() => {
+    if (!focusRoute && !focusSample) return null;
+    const k = new Set<string>();
+    if (focusRoute) {
+      const r0 = routes.find((x) => x.id === focusRoute);
+      if (!r0) return null;
+      const stops = new Set(r0.legs.flatMap((l) => [l.from, l.to]));
+      for (const r of routes) if (r.id === r0.id || (r.commodity === r0.commodity && (r.gateway === r0.gateway || r.loading === r0.loading || r.legs.some((l) => stops.has(l.from) && l !== r.legs[0])))) k.add(r.id);
+    } else {
+      const s0 = SAMPLE_FLOWS.find((x) => x.id === focusSample);
+      if (!s0) return null;
+      const ends = new Set(s0.legs.flatMap((l) => [l.from, l.to]));
+      for (const s of SAMPLE_FLOWS) if (s.id === s0.id || s.legs.some((l) => ends.has(l.from) || ends.has(l.to))) k.add(s.id);
+    }
+    return k;
+  })();
   cs.forEach((c, ci) => {
     const per = res.per[c];
     if (!per) return;
@@ -60,12 +79,13 @@ export function buildGlobal(res: PlanResult, sel: Selection, modes: Record<DMode
     const plan = Object.fromEntries(per.baseline.allocations.map((a) => [a.id, a.kt]));
     const off = (ci - (cs.length - 1) / 2) * 3.2;
     for (const r of routes.filter((x) => x.commodity === c)) {
+      if (keep && !keep.has(r.id)) continue;
       const cand = per.result.candidates.find((x) => x.route.id === r.id);
       if (!cand) continue;
       const kt = alloc[r.id] ?? 0, pk = plan[r.id] ?? 0;
       const selected = focusRoute === r.id;
       const inArea = !area || area.has(r.id);
-      const inFocus = (!focusC || focusC === c) && inArea && (!focusRoute || selected);
+      const inFocus = (!focusC || focusC === c) && inArea;
       const closed = !!res.input.overrides[r.id]?.disabled;
       const disrupted = r.status.startsWith("DISRUPTED");
       const fault = closed ? "مسیر بسته" : disrupted && (kt > 0 || pk > 0) ? statusFa[r.status].fa : kt > 0 && cand.risk >= 0.5 ? "ریسک بالا" : "";
@@ -73,11 +93,11 @@ export function buildGlobal(res: PlanResult, sel: Selection, modes: Record<DMode
         const dm = legMode(l);
         if (!modes[dm]) return;
         lines.push({ type: "Feature", id: lines.length, geometry: { type: "LineString", coordinates: l.coords }, properties: {
-          rid: r.id, leg: i, dm, c, off, risk: cand.risk, kt, plan: pk, w: Math.max(kt, pk * 0.6), sel: selected ? 1 : 0,
+          rid: r.id, leg: i, dm, c, off, risk: cand.risk, kt, plan: pk, w: Math.max(kt, pk * 0.6), sel: selected ? 1 : 0, rel: keep && !selected ? 1 : 0,
           dim: inFocus ? 0 : 1, used: kt > 0 ? 1 : 0, fault: fault ? 1 : 0, excluded: cand.excluded ? 1 : 0, from: l.from, to: l.to, km: Math.round(l.km), sample: 0,
         } });
       });
-      if (fault && inArea && (!focusRoute || selected)) faults.push({ type: "Feature", geometry: { type: "Point", coordinates: mid(r.coords) }, properties: { rid: r.id, label: fault, kt } });
+      if (fault && inArea) faults.push({ type: "Feature", geometry: { type: "Point", coordinates: mid(r.coords) }, properties: { rid: r.id, label: fault, kt } });
       if (inFocus && kt > 0) tracks.push({ ...routeTrack(r, kt), id: r.id });
       const o = node(`L:${r.loading}`, r.legs[0].coords[0], "origin", r.loadingFa);
       if (inFocus) { o.properties!.kt = (o.properties!.kt as number) + kt; o.properties!.dim = 0; } else o.properties!.dim ??= 1;
@@ -89,14 +109,15 @@ export function buildGlobal(res: PlanResult, sel: Selection, modes: Record<DMode
   });
   if (samples) {
     for (const s of SAMPLE_FLOWS) {
+      if (keep && !keep.has(s.id)) continue;
       const selected = sel?.kind === "sample" && sel.id === s.id;
       const legs = s.legs.filter((l) => modes[l.mode]).map((l) => ({ ...l, coords: sampleCoords(l) }));
       legs.forEach((l, i) => lines.push({ type: "Feature", id: lines.length, geometry: { type: "LineString", coordinates: l.coords }, properties: {
-        rid: s.id, leg: i, dm: l.mode, c: s.commodity, off: 0, risk: 0.3, kt: s.kt, plan: 0, w: Math.min(40, s.kt / 6), sel: selected ? 1 : 0,
-        dim: focusRoute || (sel?.kind === "sample" && !selected) ? 1 : 0, used: 1, fault: 0, excluded: 0, from: l.from, to: l.to, km: 0, sample: 1, title: s.title,
+        rid: s.id, leg: i, dm: l.mode, c: s.commodity, off: 0, risk: 0.3, kt: s.kt, plan: 0, w: Math.min(40, s.kt / 6), sel: selected ? 1 : 0, rel: keep && !selected ? 1 : 0,
+        dim: 0, used: 1, fault: 0, excluded: 0, from: l.from, to: l.to, km: 0, sample: 1, title: s.title,
       } }));
-      if (legs.length && (!focusRoute)) tracks.push(track(s.id, legs, s.kt / 4));
-      if (legs.length && selected) {
+      if (legs.length) tracks.push(track(s.id, legs, s.kt / 4));
+      if (legs.length && (selected || keep)) {
         node(`SO:${s.id}`, legs[0].coords[0], "origin", legs[0].from, { dim: 0, sample: 1 });
         node(`SD:${s.id}`, legs[legs.length - 1].coords[legs[legs.length - 1].coords.length - 1], "dest", legs[legs.length - 1].to, { dim: 0, sample: 1 });
       }
@@ -111,15 +132,17 @@ export function buildDomestic(res: PlanResult, sel: Selection, modes: Record<DMo
   const lines: Feature<LineString>[] = [], tracks: Track[] = [], faults: Feature<Point>[] = [];
   const used = new Set(res.input.commodities.flatMap((c) => res.per[c]?.dom.gatewayUse.map((g) => g.gateway) ?? []));
   const closed = new Set(res.input.dom.closedLinks);
+  const pick = sel?.kind === "domlink" ? domLinks.find((x) => x.id === sel.id) : null;
   for (const l of domLinks) {
     if (!used.has(l.gateway)) continue;
+    if (pick && l.id !== pick.id && l.hub !== pick.hub && l.gateway !== pick.gateway) continue;
     const kt = flow[l.id] ?? 0;
     const selected = sel?.kind === "domlink" && sel.id === l.id;
     const focus = sel?.kind === "hub" ? sel.id === l.hub : sel?.kind === "gateway" ? sel.id === l.gateway : sel?.kind === "domlink" ? selected : sel?.kind === "province" ? false : true;
     l.legs.forEach((leg, i) => {
       if (!modes[leg.mode]) return;
       lines.push({ type: "Feature", id: lines.length, geometry: { type: "LineString", coordinates: leg.coords }, properties: {
-        rid: l.id, leg: i, dm: leg.mode, c: "", off: 0, kt, plan: 0, w: kt, sel: selected ? 1 : 0, dim: kt === 0 || !focus ? 1 : 0, used: kt > 0 ? 1 : 0,
+        rid: l.id, leg: i, dm: leg.mode, c: "", off: 0, kt, plan: 0, w: kt, sel: selected ? 1 : 0, rel: pick && !selected ? 1 : 0, dim: kt === 0 || !focus ? 1 : 0, used: kt > 0 ? 1 : 0,
         fault: closed.has(l.id) ? 1 : 0, excluded: 0, from: leg.from, to: leg.to, km: Math.round(leg.km), risk: 0, sample: 0,
       } });
     });
@@ -139,4 +162,31 @@ export function routeBounds(r: Pick<Route, "coords">): [[number, number], [numbe
   let a = Infinity, b = Infinity, c = -Infinity, d = -Infinity;
   for (const [x, y] of r.coords) { a = Math.min(a, x); b = Math.min(b, y); c = Math.max(c, x); d = Math.max(d, y); }
   return [[a, b], [c, d]];
+}
+
+/** Cuts every line to a share of its length, legs one after another, for the draw-in reveal. */
+export function revealLines(lines: FeatureCollection<LineString>, p: number): FeatureCollection<LineString> {
+  if (p >= 1) return lines;
+  const out: Feature<LineString>[] = [];
+  for (const f of lines.features) {
+    const leg = Number(f.properties?.leg ?? 0);
+    const local = Math.max(0, Math.min(1, p * 2.2 - leg * 0.35));
+    if (local <= 0) continue;
+    const c = f.geometry.coordinates;
+    if (local >= 1 || c.length < 2) { out.push(f); continue; }
+    let total = 0;
+    const seg: number[] = [];
+    for (let i = 1; i < c.length; i++) { const d = Math.hypot(c[i][0] - c[i - 1][0], c[i][1] - c[i - 1][1]); seg.push(d); total += d; }
+    let want = total * local;
+    const part: number[][] = [c[0]];
+    for (let i = 1; i < c.length; i++) {
+      if (want >= seg[i - 1]) { part.push(c[i]); want -= seg[i - 1]; continue; }
+      const k = seg[i - 1] ? want / seg[i - 1] : 0;
+      part.push([c[i - 1][0] + (c[i][0] - c[i - 1][0]) * k, c[i - 1][1] + (c[i][1] - c[i - 1][1]) * k]);
+      break;
+    }
+    if (part.length < 2) part.push(part[0]);
+    out.push({ ...f, geometry: { type: "LineString", coordinates: part } });
+  }
+  return { type: "FeatureCollection", features: out };
 }

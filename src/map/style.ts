@@ -3,6 +3,9 @@ import type { Feature, FeatureCollection, Geometry } from "geojson";
 import type { GeometryCollection, Topology } from "topojson-specification";
 import type { Basemap, Projection, Theme } from "../state";
 import { MAP_FONT } from "./fonts";
+import reliefUrl from "./assets/relief.jpg?url";
+import demUrl from "./assets/dem.png?url";
+import maplibregl from "maplibre-gl";
 
 const CARTO: Record<Theme, string> = {
   dark: "https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json",
@@ -18,6 +21,36 @@ export const RASTERS = {
   esri: { tiles: ["https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"], maxzoom: 18, attribution: "Esri World Imagery" },
 } as const;
 export const TERRAIN_TILES = "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png";
+/** Bundled 1024 px terrarium DEM, cut into z0-2 tiles on demand so 3D relief works with no network. */
+export const LOCAL_DEM = "gzdem://{z}/{x}/{y}";
+let demImg: Promise<HTMLImageElement> | null = null;
+let demProto = false;
+export function ensureLocalDem() {
+  if (demProto) return;
+  demProto = true;
+  maplibregl.addProtocol("gzdem", async (params) => {
+    demImg ??= new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = demUrl; });
+    const img = await demImg;
+    const [z, x, y] = params.url.replace("gzdem://", "").split("/").map(Number);
+    const n = 2 ** z, s = img.width / n;
+    const c = document.createElement("canvas"); c.width = c.height = 256;
+    const ctx = c.getContext("2d")!;
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(img, x * s, y * s, s, s, 0, 0, 256, 256);
+    const blob: Blob = await new Promise((ok) => c.toBlob((b) => ok(b!), "image/png"));
+    return { data: await blob.arrayBuffer() };
+  });
+}
+let onlineDem: Promise<boolean> | null = null;
+/** True when the public elevation tiles answer; otherwise 3D uses the bundled DEM. */
+export function demOnline() {
+  onlineDem ??= (async () => {
+    const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 3000);
+    try { const r = await fetch(TERRAIN_TILES.replace("{z}/{x}/{y}", "0/0/0"), { signal: ctl.signal }); return r.ok; } catch { return false; } finally { clearTimeout(t); }
+  })();
+  return onlineDem;
+}
+const MERC = 85.0511;
 
 const colorCtx = (() => { const c = document.createElement("canvas"); c.width = c.height = 1; return c.getContext("2d", { willReadFrequently: true })!; })();
 /** Resolves a CSS custom property (oklch included) to rgba() that MapLibre can parse. */
@@ -88,12 +121,23 @@ export const MAP_COLORS = {
 export async function buildStyle(theme: Theme, basemap: Basemap, projection: Projection): Promise<StyleSpecification> {
   const carto = await fetchCarto(theme);
   const countries = await loadCountries();
-  const imagery = basemap !== "map";
+  const relief = basemap === "relief";
+  const imagery = basemap !== "map" && !relief;
   const C = MAP_COLORS[theme];
   const sources: StyleSpecification["sources"] = { ...(carto?.sources ?? {}), "gz-countries": { type: "geojson", data: countries } };
   const layers: LayerSpecification[] = [];
-  layers.push({ id: "gz-bg", type: "background", paint: { "background-color": imagery ? "#0b0a14" : carto ? C.land : C.water } });
-  if (!carto && !imagery) layers.push({ id: "gz-land", type: "fill", source: "gz-countries", paint: { "fill-color": C.land } });
+  layers.push({ id: "gz-bg", type: "background", paint: { "background-color": imagery ? "#0b0a14" : relief ? "#e6edf2" : carto ? C.land : C.water } });
+  if (relief) {
+    // A coloured shaded-relief world: browns for mountains, greens for lowland, deeper blues offshore. Bundled, so it works offline.
+    sources["gz-relief"] = { type: "image", url: reliefUrl, coordinates: [[-180, MERC], [180, MERC], [180, -MERC], [-180, -MERC]] };
+    layers.push({ id: "gz-relief", type: "raster", source: "gz-relief", paint: { "raster-fade-duration": 0, "raster-resampling": "linear", "raster-brightness-max": theme === "dark" ? 0.86 : 1, "raster-saturation": theme === "dark" ? -0.08 : 0.05, "raster-contrast": theme === "dark" ? 0.06 : 0 } });
+    // Online, sharper NASA relief takes over as you zoom in.
+    sources["gz-img"] = { type: "raster", tiles: [...RASTERS.bluemarble.tiles], tileSize: 256, maxzoom: 8, attribution: RASTERS.bluemarble.attribution };
+    layers.push({ id: "gz-img", type: "raster", source: "gz-img", minzoom: 3.6, paint: { "raster-fade-duration": 300, "raster-opacity": ["interpolate", ["linear"], ["zoom"], 3.6, 0, 5, 0.85, 7, 0.85, 8.5, 0.3], "raster-brightness-max": theme === "dark" ? 0.86 : 1 } });
+    sources["gz-esri"] = { type: "raster", tiles: [...RASTERS.esri.tiles], tileSize: 256, maxzoom: 18, attribution: RASTERS.esri.attribution };
+    layers.push({ id: "gz-esri", type: "raster", source: "gz-esri", minzoom: 7, paint: { "raster-opacity": ["interpolate", ["linear"], ["zoom"], 7, 0, 8.5, 1] } });
+  }
+  if (!carto && !imagery && !relief) layers.push({ id: "gz-land", type: "fill", source: "gz-countries", paint: { "fill-color": C.land } });
   if (imagery) {
     const r = RASTERS[basemap];
     sources["gz-img"] = { type: "raster", tiles: [...r.tiles], tileSize: 256, maxzoom: r.maxzoom, attribution: r.attribution };
@@ -108,7 +152,7 @@ export async function buildStyle(theme: Theme, basemap: Basemap, projection: Pro
       const l = structuredClone(src) as LayerSpecification & { layout?: Record<string, unknown>; paint?: Record<string, unknown> };
       if (l.type === "background") continue;
       if (/^building/.test(l.id)) continue;
-      if (imagery && (l.type === "fill" || /^(road|bridge|tunnel|rail|waterway)/.test(l.id))) continue;
+      if ((imagery || relief) && (l.type === "fill" || /^(road|bridge|tunnel|rail|waterway)/.test(l.id))) continue;
       if (!imagery && l.type === "fill") {
         if (/^water/.test(l.id)) l.paint = { ...l.paint, "fill-color": C.water };
         else if (/park|landcover|wood|grass/.test(l.id)) l.paint = { ...l.paint, "fill-color": C.park, "fill-opacity": 0.7 };
@@ -125,14 +169,23 @@ export async function buildStyle(theme: Theme, basemap: Basemap, projection: Pro
         l.layout["text-transform"] = "none";
         l.layout["text-letter-spacing"] = 0;
         if (imagery) l.paint = { ...l.paint, "text-color": "rgba(255,255,255,0.94)", "text-halo-color": "rgba(6,4,20,0.75)", "text-halo-width": 1.3 };
+        if (relief) l.paint = { ...l.paint, "text-color": "rgba(34,30,24,0.92)", "text-halo-color": "rgba(255,252,244,0.8)", "text-halo-width": 1.4 };
       }
+      if (relief && l.type === "line" && l.id.startsWith("boundary")) l.paint = { ...l.paint, "line-color": "rgba(70,50,30,0.5)" };
       if (imagery && l.type === "line" && l.id.startsWith("boundary")) l.paint = { ...l.paint, "line-color": "rgba(255,255,255,0.45)" };
       layers.push(l);
     }
   } else {
-    layers.push({ id: "gz-border", type: "line", source: "gz-countries", paint: { "line-color": imagery ? "rgba(255,255,255,.4)" : C.border, "line-width": 0.7 } });
+    layers.push({ id: "gz-border", type: "line", source: "gz-countries", paint: { "line-color": imagery ? "rgba(255,255,255,.4)" : relief ? "rgba(70,50,30,.42)" : C.border, "line-width": 0.7 } });
   }
   const dark = theme === "dark" || imagery;
+  if (relief) return {
+    version: 8, sources, layers, sprite: carto?.sprite, transition: { duration: 200, delay: 0 },
+    projection: { type: projection === "globe" ? "globe" : "mercator" },
+    sky: theme === "dark"
+      ? { "sky-color": "#04050d", "horizon-color": "#3d7bd9", "fog-color": "#04050d", "sky-horizon-blend": 0.6, "horizon-fog-blend": 0.4, "fog-ground-blend": 0.92, "atmosphere-blend": ["interpolate", ["linear"], ["zoom"], 0, 1, 5, 1, 7, 0] }
+      : { "sky-color": "#dfe8f5", "horizon-color": "#9fc4ef", "fog-color": "#eef3fa", "sky-horizon-blend": 0.6, "horizon-fog-blend": 0.45, "fog-ground-blend": 0.92, "atmosphere-blend": ["interpolate", ["linear"], ["zoom"], 0, 1, 5, 1, 7, 0] },
+  } as StyleSpecification;
   return {
     version: 8,
     sources,
