@@ -6,7 +6,7 @@ import { defaultPlan, describeChanges, runPlan, type PlanInput, type PlanResult,
 
 export type Theme = "light" | "dark";
 export type Page = "global" | "domestic";
-export type Basemap = "relief" | "map" | "bluemarble" | "night" | "modis";
+export type Basemap = "oceanix" | "command" | "relief" | "map" | "bluemarble" | "night" | "modis";
 export type Projection = "globe" | "flat" | "tilt";
 export type ColorBy = "mode" | "risk" | "scenario" | "commodity";
 export type PanelId = "issues" | "scenario" | "routes" | "events" | "layers" | "saved";
@@ -84,7 +84,7 @@ let changeSeq = 0;
 export const useApp = create<State>((set, get) => ({
   theme: initialTheme,
   page: "global",
-  basemap: "relief",
+  basemap: "oceanix",
   projection: "globe",
   colorBy: "mode",
   labels: true,
@@ -97,7 +97,7 @@ export const useApp = create<State>((set, get) => ({
   history: [],
   area: null,
   drawing: null,
-  panel: "issues",
+  panel: null,
   assistant: false,
   focusC: null,
   plan: plan0,

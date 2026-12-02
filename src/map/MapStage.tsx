@@ -13,7 +13,7 @@ import type { PlanResult } from "../engine/plan";
 import { useApp, type ColorBy, type Projection } from "../state";
 import { buildDomestic, buildGlobal, pointAt, revealLines, routeBounds, routeTrack, track, type Built, type Track } from "./features";
 import { loadMapFonts, MAP_FONT } from "./fonts";
-import { buildStyle, cssColor, demOnline, ensureLocalDem, LOCAL_DEM, MAP_COLORS, TERRAIN_TILES } from "./style";
+import { buildStyle, cssColor, dark0, SPACE_SKY, demOnline, ensureLocalDem, LOCAL_DEM, MAP_COLORS, TERRAIN_TILES } from "./style";
 import { addMarkers } from "./markers";
 import { nightShade } from "./daynight";
 import { ModeIcon } from "../ui/icons";
@@ -52,12 +52,17 @@ const styleLoaded = (m: MLMap) => !!(m as unknown as { style?: { _loaded?: boole
 const alive = (m: MLMap) => !!(m as unknown as { style?: unknown }).style;
 const zAdj = () => (window.innerWidth < 768 ? -0.9 : window.innerWidth < 1200 ? -0.35 : 0);
 /** Keeps the camera centred in the open map between the rail, the open panel and the assistant. */
+/** Fixed: panels open over the map and never push it. */
 function viewPad() {
   if (window.innerWidth < 768) return { top: 70, bottom: 140, left: 10, right: 10 };
+  return { top: 140, bottom: 96, left: 24, right: 76 };
+}
+/** Room the open panels take, used only to frame a picked feature, never to move the map when a panel opens. */
+function framePad() {
+  if (window.innerWidth < 768) return { top: 70, bottom: 260, left: 20, right: 20 };
   const st = useApp.getState();
-  const right = 76 + (st.panel ? 372 : 0);
-  const left = (st.assistant ? 380 : 24) + (st.selection ? 410 : 0);
-  return { top: 140, bottom: 96, left, right };
+  const wide = st.panel === "scenario" || st.panel === "issues";
+  return { top: 150, bottom: 140, left: 60 + (st.selection ? 410 : 0), right: 96 + (st.panel ? (wide ? 780 : 372) : 0) };
 }
 const EMPTY = { type: "FeatureCollection", features: [] } as unknown as GeoJSON.GeoJSON;
 const projSpec = (p: Projection) => ({ type: p === "globe" ? "globe" : "mercator" }) as maplibregl.ProjectionSpecification;
@@ -82,6 +87,7 @@ export function MapStage({ variant = "main", res: resProp, onMap }: { variant?: 
   const flownPage = useRef<string | null>(variant === "main" && !introDone ? "global" : null);
   const applied = useRef("");
   const lastReveal = useRef("");
+  const baseSky = useRef<unknown>(null);
 
   const theme = useApp((s) => s.theme), basemap = useApp((s) => s.basemap), projection = useApp((s) => s.projection);
   const page = useApp((s) => s.page), colorBy = useApp((s) => s.colorBy), animate = useApp((s) => s.animate), labels = useApp((s) => s.labels);
@@ -124,6 +130,7 @@ export function MapStage({ variant = "main", res: resProp, onMap }: { variant?: 
       map.on("style.load", () => {
         // The projection lives outside the style so view switches never reload it.
         try { map.setProjection(projSpec(useApp.getState().projection)); } catch { /* ignore */ }
+        baseSky.current = map.getStyle().sky ?? null;
         setReady((n) => n + 1);
       });
       map.on("styleimagemissing", (e) => { if (!map.hasImage(e.id)) map.addImage(e.id, { width: 1, height: 1, data: new Uint8Array(4) }); });
@@ -138,13 +145,6 @@ export function MapStage({ variant = "main", res: resProp, onMap }: { variant?: 
     return () => { dead = true; map?.remove(); mapRef.current = null; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-
-  // Panels open and close beside the map: keep the network centred in what is left.
-  useEffect(() => {
-    const map = mapRef.current;
-    if (!map || variant !== "main") return;
-    map.easeTo({ padding: viewPad(), duration: 450 });
-  }, [panel, assistant, !!selection, variant]);
 
   // ── Theme / basemap → restyle (projection is not part of it) ──
   useEffect(() => {
@@ -193,7 +193,7 @@ export function MapStage({ variant = "main", res: resProp, onMap }: { variant?: 
     if (!m0 || !ready) return;
     const map: MLMap = m0;
     const p = palette();
-    const dark = theme === "dark" || (basemap !== "map" && basemap !== "relief");
+    const dark = dark0(theme, basemap) || (basemap !== "map" && basemap !== "relief" && basemap !== "oceanix");
     let off = false;
     const cleanups: (() => void)[] = [];
     const go = () => void addMarkers(map, p, dark).catch(() => undefined).then(() => {
@@ -389,7 +389,8 @@ export function MapStage({ variant = "main", res: resProp, onMap }: { variant?: 
     countrySel(map, selection?.kind === "country" ? selection.iso : null);
     provSel(map, selection?.kind === "province" ? selection.id : null);
     if (!selection) return;
-    const pad = { top: 150, bottom: 300, left: viewPad().left + 20, right: viewPad().right + 20 };
+    const fp = framePad();
+    const pad = { top: fp.top, bottom: fp.bottom, left: Math.max(0, fp.left - 24), right: Math.max(0, fp.right - 76) };
     const fit = (b: [[number, number], [number, number]], maxZoom: number) => { if (b[1][0] - b[0][0] > 100) { map.flyTo({ center: [(b[0][0] + b[1][0]) / 2, Math.max(-35, Math.min(45, (b[0][1] + b[1][1]) / 2))], zoom: 1.75 + zAdj(), pitch: 0, duration: 1800, essential: true }); return; } try { map.fitBounds(b, { padding: pad, duration: 1400, maxZoom }); } catch { /* padding larger than the map on tiny screens */ } };
     if (selection.kind === "route") { const r = routes.find((x) => x.id === selection.id); if (r) fit(routeBounds(r), 6); }
     if (selection.kind === "sample") { const s = SAMPLE_FLOWS.find((x) => x.id === selection.id); if (s) fit(routeBounds({ coords: s.legs.flatMap((l) => sampleCoords(l)) }), 5); }
@@ -403,6 +404,47 @@ export function MapStage({ variant = "main", res: resProp, onMap }: { variant?: 
       if (c) map.flyTo({ center: c.center, zoom: c.zoom + zAdj(), duration: 1600, curve: 1.4, essential: true });
     }
   }, [ready, selection]);
+
+  // ── Focus look: a picked flow turns the globe into a dark command view with a grid and a callout ──
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !ready || variant !== "main") return;
+    const pick = selection?.kind === "route" || selection?.kind === "sample" || selection?.kind === "domlink";
+    const on = pick || basemap === "command";
+    const textual = basemap === "oceanix" || basemap === "relief" || basemap === "command";
+    if (textual && styleLoaded(map) && map.getLayer("gz-cmd")) {
+      map.setPaintProperty("gz-cmd", "raster-opacity", on ? 1 : 0);
+      if (map.getLayer("gz-grat")) {
+        map.setPaintProperty("gz-grat", "line-opacity", on ? 0.3 : 0.1);
+        map.setPaintProperty("gz-grat", "line-color", on || theme === "dark" ? "rgba(150,200,255,0.9)" : "rgba(60,70,90,0.9)");
+      }
+      try { map.setSky((on ? SPACE_SKY : baseSky.current) as maplibregl.SkySpecification); } catch { /* sky unsupported */ }
+      const darkNow = on || dark0(theme, basemap);
+      const halo = darkNow ? "rgba(4,8,20,0.88)" : "rgba(255,255,255,0.96)", text = darkNow ? "#eef3ff" : cssColor("--ink");
+      for (const id of ["gz-nodes", "gz-city-label", "gz-fac"]) if (map.getLayer(id)) { map.setPaintProperty(id, "text-halo-color", halo); if (id !== "gz-nodes") map.setPaintProperty(id, "text-color", text); }
+      if (map.getLayer("gz-nodes")) map.setPaintProperty("gz-nodes", "text-color", ["case", [">", ["coalesce", ["get", "short"], 0], 0.5], cssColor("--bad"), text]);
+      for (const id of ["gz-city-dot", "gz-town-dot"]) if (map.getLayer(id)) map.setPaintProperty(id, "circle-color", darkNow ? "#dfe8ff" : "#3b2f63");
+      if (map.getLayer("gz-lines-casing")) map.setPaintProperty("gz-lines-casing", "line-color", darkNow ? "rgba(2,6,18,0.6)" : "rgba(255,255,255,0.75)");
+    }
+    document.documentElement.dataset.focus = pick ? "1" : "0";
+    // Callout: a target ring on the flow with a leader line to a small glass card.
+    let marker: maplibregl.Marker | null = null;
+    let cleanupPlace = () => undefined as void;
+    if (pick) {
+      const info = calloutInfo(selection!, res);
+      if (info) {
+        const el = document.createElement("div");
+        el.className = "gz-callout";
+        el.innerHTML = `<span class="ring"></span><span class="ring r2"></span><span class="dot"></span><svg class="lead" width="120" height="90"><path d="M2 88 L52 38 L118 38" fill="none"/></svg><div class="card"><div class="k">${info.kicker}</div><div class="t">${info.title}</div><div class="row">${info.rows.map(([a, b]) => `<span><i>${a}</i><b>${b}</b></span>`).join("")}</div></div>`;
+        marker = new maplibregl.Marker({ element: el, anchor: "center" }).setLngLat(info.at).addTo(map);
+        const place = () => { const x = map.project(info.at).x; el.classList.toggle("flip", x > map.getCanvas().clientWidth * 0.55); };
+        place();
+        map.on("moveend", place);
+        cleanupPlace = () => map.off("moveend", place);
+      }
+    }
+    return () => { marker?.remove(); cleanupPlace(); };
+  }, [ready, selection, basemap, theme, variant, dataTick, res]);
 
   // ── Motion: opt-in flow, the follow vehicle, nothing else moves by default ──
   useEffect(() => {
@@ -536,12 +578,38 @@ export function MapStage({ variant = "main", res: resProp, onMap }: { variant?: 
   }, [ready, drawing, projection, variant]);
 
   return (
-    <div className="absolute inset-0" style={{ background: MAP_COLORS[theme].water }}>
+    <div className="gz-mapbg absolute inset-0" style={{ background: basemap === "map" ? MAP_COLORS[theme].water : theme === "dark" ? "radial-gradient(ellipse at 50% 55%, #121c30 0%, #070b16 70%)" : "radial-gradient(ellipse at 50% 55%, #f4f6f9 0%, #dfe5ec 75%)" }}>
       <div ref={el} style={{ position: "absolute", inset: 0, width: "100%", height: "100%" }} role="region" aria-label="نقشه کریدورها" />
       {hover && variant === "main" && <MapTooltip hover={hover} />}
     </div>
   );
 }
+
+function calloutInfo(sel: NonNullable<ReturnType<typeof useApp.getState>["selection"]>, res: PlanResult): { at: [number, number]; kicker: string; title: string; rows: [string, string][] } | null {
+  const f = (n: number, d = 0) => n.toLocaleString("fa-IR", { maximumFractionDigits: d });
+  if (sel.kind === "route") {
+    const r = routes.find((x) => x.id === sel.id);
+    if (!r) return null;
+    const kt = res.per[r.commodity]?.result.allocations.find((a) => a.id === r.id)?.kt ?? 0;
+    const t = routeTrack(r);
+    return { at: pointAt(t, 0.5).ll, kicker: `${r.id} · ${modeFaShort(t.modes)}`, title: `${r.loadingFa} ← ${r.legs[r.legs.length - 1].to}`, rows: [["حجم", `${f(kt, 1)} هزار تن`], ["زمان", `${f(r.eta, 1)} روز`], ["ریسک", f(r.risk, 2)]] };
+  }
+  if (sel.kind === "sample") {
+    const s = SAMPLE_FLOWS.find((x) => x.id === sel.id);
+    if (!s) return null;
+    const t = track(s.id, s.legs.map((l) => ({ ...l, coords: sampleCoords(l) })), 1);
+    return { at: pointAt(t, 0.5).ll, kicker: `${s.id} · ${modeFaShort(t.modes)}`, title: s.title, rows: [["حجم ماهانه", `${f(s.kt)} هزار تن`], ["ایستگاه", f(s.legs.length + 1)]] };
+  }
+  if (sel.kind === "domlink") {
+    const l = domLinks.find((x) => x.id === sel.id);
+    if (!l) return null;
+    const t = track(l.id, l.legs.map((x) => ({ coords: x.coords, mode: x.mode as DMode, from: x.from, to: x.to })), 1);
+    return { at: pointAt(t, 0.5).ll, kicker: "توزیع داخلی", title: `${l.legs[0].from} ← ${l.legs[l.legs.length - 1].to}`, rows: [["حجم", `${f(res.dom.flows[l.id] ?? 0, 1)} هزار تن`]] };
+  }
+  return null;
+}
+const MODE_SHORT: Record<DMode, string> = { sea: "دریایی", rail: "ریلی", road: "جاده‌ای", reefer: "یخچالی", transit: "ترانزیت", air: "هوایی" };
+const modeFaShort = (m: DMode[]) => [...new Set(m)].map((x) => MODE_SHORT[x]).join(" + ");
 
 let selCountry: string | number | undefined;
 function countrySel(map: MLMap, iso: string | null) {

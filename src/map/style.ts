@@ -4,6 +4,9 @@ import type { GeometryCollection, Topology } from "topojson-specification";
 import type { Basemap, Projection, Theme } from "../state";
 import { MAP_FONT } from "./fonts";
 import reliefUrl from "./assets/relief.jpg?url";
+import oxLightUrl from "./assets/oceanix-light.jpg?url";
+import oxDarkUrl from "./assets/oceanix-dark.jpg?url";
+import commandUrl from "./assets/command.jpg?url";
 import demUrl from "./assets/dem.png?url";
 import maplibregl from "maplibre-gl";
 
@@ -121,21 +124,29 @@ export const MAP_COLORS = {
 export async function buildStyle(theme: Theme, basemap: Basemap, projection: Projection): Promise<StyleSpecification> {
   const carto = await fetchCarto(theme);
   const countries = await loadCountries();
-  const relief = basemap === "relief";
+  const relief = basemap === "relief" || basemap === "oceanix" || basemap === "command";
   const imagery = basemap !== "map" && !relief;
   const C = MAP_COLORS[theme];
   const sources: StyleSpecification["sources"] = { ...(carto?.sources ?? {}), "gz-countries": { type: "geojson", data: countries } };
   const layers: LayerSpecification[] = [];
-  layers.push({ id: "gz-bg", type: "background", paint: { "background-color": imagery ? "#0b0a14" : relief ? "#e6edf2" : carto ? C.land : C.water } });
+  layers.push({ id: "gz-bg", type: "background", paint: { "background-color": imagery ? "#0b0a14" : relief ? (dark0(theme, basemap) ? "#101a2a" : "#e6edf2") : carto ? C.land : C.water } });
   if (relief) {
     // A coloured shaded-relief world: browns for mountains, greens for lowland, deeper blues offshore. Bundled, so it works offline.
-    sources["gz-relief"] = { type: "image", url: reliefUrl, coordinates: [[-180, MERC], [180, MERC], [180, -MERC], [-180, -MERC]] };
-    layers.push({ id: "gz-relief", type: "raster", source: "gz-relief", paint: { "raster-fade-duration": 0, "raster-resampling": "linear", "raster-brightness-max": theme === "dark" ? 0.86 : 1, "raster-saturation": theme === "dark" ? -0.08 : 0.05, "raster-contrast": theme === "dark" ? 0.06 : 0 } });
+    const base = basemap === "relief" ? reliefUrl : basemap === "command" ? commandUrl : theme === "dark" ? oxDarkUrl : oxLightUrl;
+    const coords: [[number, number], [number, number], [number, number], [number, number]] = [[-180, MERC], [180, MERC], [180, -MERC], [-180, -MERC]];
+    sources["gz-relief"] = { type: "image", url: base, coordinates: coords };
+    layers.push({ id: "gz-relief", type: "raster", source: "gz-relief", paint: { "raster-fade-duration": 0, "raster-resampling": "linear", "raster-brightness-max": theme === "dark" && basemap === "relief" ? 0.86 : 1 } });
+    // Focus look: a dark command globe with a coordinate grid fades in over the base when one flow is picked.
+    sources["gz-cmd"] = { type: "image", url: commandUrl, coordinates: coords };
+    layers.push({ id: "gz-cmd", type: "raster", source: "gz-cmd", paint: { "raster-fade-duration": 0, "raster-opacity": basemap === "command" ? 1 : 0, "raster-opacity-transition": { duration: 900, delay: 0 } } });
+    sources["gz-grat"] = { type: "geojson", data: graticule() };
+    layers.push({ id: "gz-grat", type: "line", source: "gz-grat", paint: { "line-color": dark0(theme, basemap) ? "rgba(150,200,255,0.9)" : "rgba(60,70,90,0.9)", "line-width": ["case", ["==", ["get", "major"], 1], 0.8, 0.5], "line-dasharray": [1, 3], "line-opacity": basemap === "command" ? 0.28 : 0.1, "line-opacity-transition": { duration: 900, delay: 0 } } });
     // Online, sharper NASA relief takes over as you zoom in.
     sources["gz-img"] = { type: "raster", tiles: [...RASTERS.bluemarble.tiles], tileSize: 256, maxzoom: 8, attribution: RASTERS.bluemarble.attribution };
-    layers.push({ id: "gz-img", type: "raster", source: "gz-img", minzoom: 3.6, paint: { "raster-fade-duration": 300, "raster-opacity": ["interpolate", ["linear"], ["zoom"], 3.6, 0, 5, 0.85, 7, 0.85, 8.5, 0.3], "raster-brightness-max": theme === "dark" ? 0.86 : 1 } });
+    if (basemap === "relief") layers.push({ id: "gz-img", type: "raster", source: "gz-img", minzoom: 3.6, paint: { "raster-fade-duration": 300, "raster-opacity": ["interpolate", ["linear"], ["zoom"], 3.6, 0, 5, 0.85, 7, 0.85, 8.5, 0.3], "raster-brightness-max": theme === "dark" ? 0.86 : 1 } });
     sources["gz-esri"] = { type: "raster", tiles: [...RASTERS.esri.tiles], tileSize: 256, maxzoom: 18, attribution: RASTERS.esri.attribution };
-    layers.push({ id: "gz-esri", type: "raster", source: "gz-esri", minzoom: 7, paint: { "raster-opacity": ["interpolate", ["linear"], ["zoom"], 7, 0, 8.5, 1] } });
+    if (basemap === "relief") layers.push({ id: "gz-esri", type: "raster", source: "gz-esri", minzoom: 7, paint: { "raster-opacity": ["interpolate", ["linear"], ["zoom"], 7, 0, 8.5, 1] } });
+    else { delete sources["gz-img"]; delete sources["gz-esri"]; }
   }
   if (!carto && !imagery && !relief) layers.push({ id: "gz-land", type: "fill", source: "gz-countries", paint: { "fill-color": C.land } });
   if (imagery) {
@@ -169,20 +180,20 @@ export async function buildStyle(theme: Theme, basemap: Basemap, projection: Pro
         l.layout["text-transform"] = "none";
         l.layout["text-letter-spacing"] = 0;
         if (imagery) l.paint = { ...l.paint, "text-color": "rgba(255,255,255,0.94)", "text-halo-color": "rgba(6,4,20,0.75)", "text-halo-width": 1.3 };
-        if (relief) l.paint = { ...l.paint, "text-color": "rgba(34,30,24,0.92)", "text-halo-color": "rgba(255,252,244,0.8)", "text-halo-width": 1.4 };
+        if (relief) l.paint = dark0(theme, basemap) ? { ...l.paint, "text-color": "rgba(226,236,250,0.9)", "text-halo-color": "rgba(4,10,24,0.8)", "text-halo-width": 1.3 } : { ...l.paint, "text-color": "rgba(40,44,54,0.85)", "text-halo-color": "rgba(250,251,253,0.85)", "text-halo-width": 1.4 };
       }
-      if (relief && l.type === "line" && l.id.startsWith("boundary")) l.paint = { ...l.paint, "line-color": "rgba(70,50,30,0.5)" };
+      if (relief && l.type === "line" && l.id.startsWith("boundary")) l.paint = { ...l.paint, "line-color": dark0(theme, basemap) ? "rgba(170,200,240,0.35)" : basemap === "relief" ? "rgba(70,50,30,0.5)" : "rgba(80,90,110,0.4)" };
       if (imagery && l.type === "line" && l.id.startsWith("boundary")) l.paint = { ...l.paint, "line-color": "rgba(255,255,255,0.45)" };
       layers.push(l);
     }
   } else {
-    layers.push({ id: "gz-border", type: "line", source: "gz-countries", paint: { "line-color": imagery ? "rgba(255,255,255,.4)" : relief ? "rgba(70,50,30,.42)" : C.border, "line-width": 0.7 } });
+    layers.push({ id: "gz-border", type: "line", source: "gz-countries", paint: { "line-color": imagery ? "rgba(255,255,255,.4)" : relief ? (dark0(theme, basemap) ? "rgba(170,200,240,.32)" : basemap === "relief" ? "rgba(70,50,30,.42)" : "rgba(80,90,110,.38)") : C.border, "line-width": 0.7 } });
   }
   const dark = theme === "dark" || imagery;
   if (relief) return {
     version: 8, sources, layers, sprite: carto?.sprite, transition: { duration: 200, delay: 0 },
     projection: { type: projection === "globe" ? "globe" : "mercator" },
-    sky: theme === "dark"
+    sky: dark0(theme, basemap)
       ? { "sky-color": "#04050d", "horizon-color": "#3d7bd9", "fog-color": "#04050d", "sky-horizon-blend": 0.6, "horizon-fog-blend": 0.4, "fog-ground-blend": 0.92, "atmosphere-blend": ["interpolate", ["linear"], ["zoom"], 0, 1, 5, 1, 7, 0] }
       : { "sky-color": "#dfe8f5", "horizon-color": "#9fc4ef", "fog-color": "#eef3fa", "sky-horizon-blend": 0.6, "horizon-fog-blend": 0.45, "fog-ground-blend": 0.92, "atmosphere-blend": ["interpolate", ["linear"], ["zoom"], 0, 1, 5, 1, 7, 0] },
   } as StyleSpecification;
@@ -201,4 +212,15 @@ export async function buildStyle(theme: Theme, basemap: Basemap, projection: Pro
       "atmosphere-blend": ["interpolate", ["linear"], ["zoom"], 0, 1, 5, 1, 7, 0],
     },
   } as StyleSpecification;
+}
+
+/** Dark base: the dark theme, or the command globe in either theme. */
+export const dark0 = (theme: Theme, basemap: Basemap) => theme === "dark" || basemap === "command";
+/** Sky for the focus look: deep space with a cyan rim, as in a command display. */
+export const SPACE_SKY = { "sky-color": "#02040a", "horizon-color": "#2f8bff", "fog-color": "#02040a", "sky-horizon-blend": 0.7, "horizon-fog-blend": 0.5, "fog-ground-blend": 0.92, "atmosphere-blend": ["interpolate", ["linear"], ["zoom"], 0, 1, 5, 1, 7, 0] };
+function graticule(): GeoJSON.FeatureCollection {
+  const f: GeoJSON.Feature[] = [];
+  for (let lon = -180; lon <= 180; lon += 10) f.push({ type: "Feature", properties: { major: lon % 30 === 0 ? 1 : 0 }, geometry: { type: "LineString", coordinates: Array.from({ length: 35 }, (_, i) => [lon, -85 + i * 5]) } });
+  for (let lat = -80; lat <= 80; lat += 10) f.push({ type: "Feature", properties: { major: lat % 30 === 0 ? 1 : 0 }, geometry: { type: "LineString", coordinates: Array.from({ length: 73 }, (_, i) => [-180 + i * 5, lat]) } });
+  return { type: "FeatureCollection", features: f };
 }

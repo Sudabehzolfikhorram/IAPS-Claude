@@ -71,6 +71,68 @@ export function IssuesPanel() {
   );
 }
 
+/** Where the plan falls short: per commodity, then province by province. Clicking a province shows it on the map. */
+function Shortages() {
+  const res = useApp((s) => s.res), select = useApp((s) => s.select), set = useApp((s) => s.set);
+  const cs = res.input.commodities;
+  const hubsShort = [...res.dom.hubs].filter((h) => h.shortfall > 0.05).sort((a, b) => b.shortfall - a.shortfall);
+  return (
+    <div className="rounded-2xl border border-line p-3">
+      <div className="flex items-baseline justify-between"><h3 className="text-[13px] font-bold">کمبودها</h3><span className="text-[10.5px] text-ink-3">هزار تن در این دوره</span></div>
+      <div className="mt-2 space-y-2">
+        {cs.map((c) => {
+          const r = res.per[c]?.result;
+          if (!r) return null;
+          const need = r.allocatedKt + r.shortfallKt, pct = need ? r.allocatedKt / need : 1;
+          return (
+            <div key={c} className="text-[12px]">
+              <div className="flex items-center justify-between"><span className="flex items-center gap-1.5"><span className="size-2 rounded-full" style={{ background: commColor(cs, c) }} />{commodityFa[c]}</span>
+                <span className="num" style={{ color: r.shortfallKt > 0.05 ? "var(--bad)" : "var(--ok)" }}>{r.shortfallKt > 0.05 ? `${fa(r.shortfallKt, 1)} کمبود` : "کامل"}</span></div>
+              <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-control"><div className="h-full rounded-full" style={{ width: `${Math.min(100, pct * 100)}%`, background: pct >= 0.999 ? "var(--ok)" : pct > 0.8 ? "var(--warn)" : "var(--bad)" }} /></div>
+            </div>
+          );
+        })}
+      </div>
+      <div className="mt-3 text-[11.5px] font-semibold text-ink-2">استان‌های با کمبود</div>
+      {hubsShort.length === 0 ? <p className="mt-1 text-[11.5px] text-ink-3">همه‌ی استان‌ها تأمین می‌شوند.</p> : (
+        <div className="mt-1 space-y-0.5">{hubsShort.slice(0, 8).map((h) => (
+          <button key={h.hub} className="flex w-full items-center gap-2 rounded-lg px-1.5 py-1 text-start text-[12px] hover:bg-control-hover" onClick={() => { set({ page: "domestic" }); select({ kind: "hub", id: h.hub }); }}>
+            <span className="flex-1 truncate">{hubs[h.hub]?.fa ?? h.hub}</span>
+            <span className="num text-ink-3">{fa(h.pct * 100)}٪</span>
+            <span className="num w-16 text-end font-bold" style={{ color: "var(--bad)" }}>−{fa(h.shortfall, 1)}</span>
+          </button>))}</div>
+      )}
+    </div>
+  );
+}
+
+/** One place for editing, reviewing and the shortages: change an assumption on the left, see the result on the right at once. */
+export function ScenarioWorkspace() {
+  const res = useApp((s) => s.res), page = useApp((s) => s.page);
+  const [scope, setScope] = useState<"global" | "domestic">(page);
+  const list = res.issues.filter((i) => i.scope === scope);
+  const nG = res.issues.filter((i) => i.scope === "global" && (i.tone === "bad" || i.tone === "warn")).length;
+  const nD = res.issues.filter((i) => i.scope === "domestic" && (i.tone === "bad" || i.tone === "warn")).length;
+  return (
+    <div className="grid min-h-0 flex-1 grid-cols-2 max-lg:grid-cols-1 max-lg:overflow-y-auto">
+      <div className="flex min-h-0 flex-col border-e border-line"><ScenarioPanel /></div>
+      <div className="flex min-h-0 flex-col">
+        <PanelHead title="بررسی نتیجه" sub="هر تغییر سمت راست همین‌جا دوباره حساب می‌شود." />
+        <div className="flex-1 space-y-3 overflow-y-auto p-4 pt-3">
+          <Decision />
+          <Shortages />
+          <div className="flex gap-1 rounded-full bg-control p-0.5" role="tablist">
+            <button role="tab" aria-selected={scope === "global"} className="btn flex-1 justify-center" onClick={() => setScope("global")}>اختلال کریدور {nG ? `(${fa(nG)})` : ""}</button>
+            <button role="tab" aria-selected={scope === "domestic"} className="btn flex-1 justify-center" onClick={() => setScope("domestic")}>اختلال داخلی {nD ? `(${fa(nD)})` : ""}</button>
+          </div>
+          {list.length === 0 && <p className="py-4 text-center text-[12.5px] text-ink-3">در این بخش مشکلی نیست.</p>}
+          <div className="space-y-2">{list.map((i) => <IssueCard key={i.id} issue={i} />)}</div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 // ── Scenario editor ───────────────────────────────────────────────────────────────────────
 function Limit({ label, value, onChange, unit, presets, step = 1 }: { label: string; value: number | null; onChange: (v: number | null) => void; unit: string; presets: number[]; step?: number }) {
   const on = value != null;
@@ -355,7 +417,7 @@ export function LayersPanel() {
   const L = s.layers;
   const setL = (k: keyof typeof L, v: boolean) => s.set({ layers: { ...L, [k]: v } });
   const proj: [Projection, string, React.ReactNode][] = [["globe", "کره", <Global size={16} color="currentColor" />], ["flat", "دوبعدی", <MapIcon size={16} color="currentColor" />], ["tilt", "سه‌بعدی", <I3DRotate size={16} color="currentColor" />]];
-  const bases: [Basemap, string, string][] = [["relief", "ناهمواری", "رنگی"], ["map", "نقشه", "CARTO"], ["bluemarble", "ماهواره", "NASA"], ["night", "شب زمین", "NASA"], ["modis", "تصویر دیروز", "MODIS"]];
+  const bases: [Basemap, string, string][] = [["oceanix", "برجسته‌ی ساده", "پیش‌فرض"], ["command", "فرماندهی", "تیره"], ["relief", "ناهمواری", "رنگی"], ["map", "نقشه", "CARTO"], ["bluemarble", "ماهواره", "NASA"], ["night", "شب زمین", "NASA"], ["modis", "تصویر دیروز", "MODIS"]];
   const colors: [ColorBy, string][] = [["mode", "نوع حمل"], ["commodity", "کالا"], ["risk", "ریسک"], ["scenario", "سهم سناریو"]];
   return (
     <>

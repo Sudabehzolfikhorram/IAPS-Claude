@@ -191,6 +191,7 @@ input[type="range"] { accent-color: var(--brand); }
 [dir="rtl"] .gz-rail .rail-btn .tip { transform: translateX(-4px); }
 .gz-rail .rail-btn:hover .tip, .gz-rail .rail-btn:focus-visible .tip { opacity: 1; transform: none; }
 .gz-rail .badge { position: absolute; top: 4px; inset-inline-end: 4px; min-width: 18px; height: 18px; border-radius: 9px; padding-inline: 4px; display: grid; place-items: center; font-size: 10.5px; font-weight: 800; color: white; box-shadow: 0 0 0 2px var(--glass-strong); }
+.gz-panel[data-wide="true"] { width: min(760px, calc(100vw - var(--rail-w) - 2 * var(--gut) - 24px)); }
 .gz-panel { position: absolute; inset-inline-start: calc(var(--gut) + var(--rail-w) + 8px); top: var(--top-h); bottom: 84px; width: var(--panel-w); z-index: 19; display: flex; flex-direction: column; min-height: 0; }
 .gz-assist { position: absolute; inset-inline-end: var(--gut); top: var(--top-h); bottom: 84px; width: 360px; z-index: 19; display: flex; flex-direction: column; min-height: 0; }
 .gz-assist-fab { position: absolute; inset-inline-end: var(--gut); bottom: 84px; z-index: 19; }
@@ -218,10 +219,35 @@ input[type="range"] { accent-color: var(--brand); }
   .gz-rail { top: auto; bottom: 8px; inset-inline: 8px; width: auto; flex-direction: row; justify-content: space-around; }
   .gz-rail .rail-btn { width: 44px; height: 44px; }
   .gz-rail .rail-btn .tip { display: none; }
-  .gz-panel { inset-inline: 8px; top: auto; bottom: 72px; width: auto; max-height: 62vh; }
+  .gz-panel, .gz-panel[data-wide="true"] { inset-inline: 8px; top: auto; bottom: 72px; width: auto; max-height: 62vh; }
   .gz-assist { inset-inline: 8px; top: auto; bottom: 72px; width: auto; max-height: 62vh; }
   .gz-assist-fab { bottom: 136px; }
   .gz-dock { bottom: 72px !important; }
   .gz-inspector, .gz-inspector[data-shift="true"] { top: auto; bottom: 72px; inset-inline: 8px; width: auto; max-height: 55vh; }
   .toast { bottom: 136px; }
 }
+
+/* Callout on a picked flow: target ring, leader line, glass card (command look). */
+.gz-callout { width: 0; height: 0; pointer-events: none; z-index: 2; }
+.gz-callout .dot { position: absolute; left: -5px; top: -5px; width: 10px; height: 10px; border-radius: 50%; background: #ff3b3b; box-shadow: 0 0 0 2px #fff, 0 0 14px #ff3b3b; }
+.gz-callout .ring { position: absolute; left: -16px; top: -16px; width: 32px; height: 32px; border-radius: 50%; border: 1.5px solid #ff5a5a; animation: gz-ping 2.2s cubic-bezier(.2,.6,.3,1) infinite; }
+.gz-callout .ring.r2 { animation-delay: 1.1s; }
+@keyframes gz-ping { from { transform: scale(.5); opacity: 1; } to { transform: scale(2.4); opacity: 0; } }
+.gz-callout .lead { position: absolute; left: 0; top: -88px; overflow: visible; }
+.gz-callout .lead path { stroke: rgba(230,240,255,.85); stroke-width: 1.2; stroke-dasharray: 220; stroke-dashoffset: 220; animation: gz-draw .7s .15s ease-out forwards; }
+@keyframes gz-draw { to { stroke-dashoffset: 0; } }
+.gz-callout .card { position: absolute; left: 118px; top: -78px; transform: translateY(-50%); min-width: 190px; padding: 10px 12px; border-radius: 14px; color: #eef3ff; direction: rtl;
+  background: linear-gradient(to bottom, rgba(255,255,255,.12), rgba(255,255,255,.02)), rgba(14,20,34,.62); border: 1px solid rgba(255,255,255,.16);
+  -webkit-backdrop-filter: blur(16px) saturate(160%); backdrop-filter: blur(16px) saturate(160%); box-shadow: 0 12px 32px rgba(0,0,0,.35); opacity: 0; animation: gz-in .45s .7s ease-out forwards; }
+@keyframes gz-in { from { opacity: 0; transform: translateY(-50%) translateX(-6px); } to { opacity: 1; transform: translateY(-50%); } }
+.gz-callout .card .k { font-size: 10.5px; color: rgba(200,215,240,.75); }
+.gz-callout .card .t { font-size: 13px; font-weight: 800; margin-top: 2px; white-space: nowrap; }
+.gz-callout .card .row { display: flex; gap: 12px; margin-top: 6px; }
+.gz-callout .card .row span { display: flex; flex-direction: column; font-size: 12px; }
+.gz-callout .card .row i { font-style: normal; font-size: 10px; color: rgba(200,215,240,.7); }
+@media (prefers-reduced-motion: reduce) { .gz-callout .ring { animation: none; } .gz-callout .lead path, .gz-callout .card { animation: none; opacity: 1; stroke-dashoffset: 0; } }
+
+.gz-mapbg { transition: background-color .9s ease; }
+:root[data-focus="1"] .gz-mapbg { background: radial-gradient(ellipse at 50% 55%, #0b1a33 0%, #050a16 55%, #02040a 100%) !important; }
+.gz-callout.flip .lead { left: -120px; transform: scaleX(-1); }
+.gz-callout.flip .card { left: auto; right: 118px; }
