@@ -251,3 +251,20 @@ input[type="range"] { accent-color: var(--brand); }
 :root[data-focus="1"] .gz-mapbg { background: radial-gradient(ellipse at 50% 55%, #0b1a33 0%, #050a16 55%, #02040a 100%) !important; }
 .gz-callout.flip .lead { left: -120px; transform: scaleX(-1); }
 .gz-callout.flip .card { left: auto; right: 118px; }
+
+/* Three.js Earth */
+.gz-earth { z-index: 1; background: radial-gradient(ellipse at 50% 55%, #eef2f7 0%, #d9e1ea 75%); transition: background .9s ease; }
+.gz-earth[data-look="space"] { background: radial-gradient(ellipse at 50% 55%, #0a1426 0%, #03060d 70%); }
+.gz-earth canvas { position: absolute; inset: 0; cursor: grab; }
+.gz-earth canvas:active { cursor: grabbing; }
+.gz-elabels { position: absolute; inset: 0; pointer-events: none; overflow: hidden; z-index: 2; }
+.gz-elabel { position: absolute; left: 0; top: 0; transition: opacity .25s; white-space: nowrap; }
+.gz-elabel.gw, .gz-elabel.end { margin-top: -26px; translate: -50% 0; font-size: 11.5px; font-weight: 700; padding: 2px 8px; border-radius: 999px;
+  color: #eef3ff; background: rgba(10,16,30,.55); border: 1px solid rgba(255,255,255,.18); -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); }
+.gz-elabel.end { font-size: 12.5px; padding: 3px 10px; margin-top: -34px; }
+.gz-elabel.hop { width: 8px; height: 8px; margin: -4px 0 0 -4px; border-radius: 50%; background: #fff; box-shadow: 0 0 8px #fff; }
+.gz-ecallout { position: absolute; left: 0; top: 0; }
+.gz-etip { position: absolute; left: 0; top: 0; z-index: 3; pointer-events: none; padding: 7px 10px; border-radius: 12px; font-size: 12px; font-weight: 700; color: #eef3ff;
+  background: rgba(10,16,30,.7); border: 1px solid rgba(255,255,255,.16); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); display: flex; flex-direction: column; gap: 2px; }
+.gz-etip span { font-size: 10.5px; font-weight: 500; opacity: .7; }
+.gz-eattr { position: absolute; left: 8px; bottom: 6px; z-index: 2; font-size: 10px; color: rgba(120,130,150,.8); direction: ltr; pointer-events: none; }

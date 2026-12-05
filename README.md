@@ -31,3 +31,9 @@ npm run build:demo # یک فایل HTML مستقل: Gozargah-Demo.html
 ```
 
 React 19 · TypeScript · Vite · Tailwind v4 · MapLibre GL · terra-draw · Zustand · Iconsax
+
+## Third-party credits
+
+- 3D Earth view (`src/map/EarthStage.tsx`) adapts techniques from [ZGdadong/Three.js-3D-Earth](https://github.com/ZGdadong/Three.js-3D-Earth) (MIT, © 2026 ZGdadong): day/night shader, Fresnel atmosphere, flight lines with comets and endpoint ripples; and [lowjieseng1810/openatlas-globe](https://github.com/lowjieseng1810/openatlas-globe) (MIT, © 2026 Low Jie Seng) for the plain "atlas" look.
+- Earth day, night, normal and star textures: [Solar System Scope](https://www.solarsystemscope.com/textures/), CC BY 4.0 (downscaled). Ocean specular map from openatlas-globe.
+- Three.js (MIT).

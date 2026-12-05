@@ -65,7 +65,9 @@ function framePad() {
   return { top: 150, bottom: 140, left: 60 + (st.selection ? 410 : 0), right: 96 + (st.panel ? (wide ? 780 : 372) : 0) };
 }
 const EMPTY = { type: "FeatureCollection", features: [] } as unknown as GeoJSON.GeoJSON;
-const projSpec = (p: Projection) => ({ type: p === "globe" ? "globe" : "mercator" }) as maplibregl.ProjectionSpecification;
+/** The Three.js views (earth, atlas) sit on top; underneath MapLibre keeps a globe so switching back is instant. */
+export const mlProj = (p: Projection): "globe" | "flat" | "tilt" => (p === "earth" || p === "atlas" ? "globe" : p);
+const projSpec = (p: Projection) => ({ type: mlProj(p) === "globe" ? "globe" : "mercator" }) as maplibregl.ProjectionSpecification;
 const PER_MODE: Record<DMode, { speed: number; heads: number; trail: number; gap: number; r: number }> = {
   sea: { speed: 0.6, heads: 2, trail: 5, gap: 0.006, r: 3.6 },
   rail: { speed: 1.1, heads: 2, trail: 6, gap: 0.0035, r: 2.6 },
@@ -89,7 +91,7 @@ export function MapStage({ variant = "main", res: resProp, onMap }: { variant?: 
   const lastReveal = useRef("");
   const baseSky = useRef<unknown>(null);
 
-  const theme = useApp((s) => s.theme), basemap = useApp((s) => s.basemap), projection = useApp((s) => s.projection);
+  const theme = useApp((s) => s.theme), basemap = useApp((s) => s.basemap), projection = useApp((s) => mlProj(s.projection));
   const page = useApp((s) => s.page), colorBy = useApp((s) => s.colorBy), animate = useApp((s) => s.animate), labels = useApp((s) => s.labels);
   const modeFilter = useApp((s) => s.modeFilter), selection = useApp((s) => s.selection), area = useApp((s) => s.area);
   const resMain = useApp((s) => s.res), drawing = useApp((s) => s.drawing), layers = useApp((s) => s.layers), focusC = useApp((s) => s.focusC);
@@ -119,7 +121,7 @@ export function MapStage({ variant = "main", res: resProp, onMap }: { variant?: 
         introDone = true;
         const intro = () => {
           const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
-          const target = { center: [55, 33] as [number, number], zoom: 3.45 + zAdj(), pitch: useApp.getState().projection === "flat" ? 0 : 32, bearing: -6 };
+          const target = { center: [55, 33] as [number, number], zoom: 3.45 + zAdj(), pitch: mlProj(useApp.getState().projection) === "flat" ? 0 : 32, bearing: -6 };
           if (reduce) { map.jumpTo(target); return; }
           // Arrive from space: a slow turn of the globe, then settle over the corridors.
           map.easeTo({ center: [12, 24], zoom: 1.55, duration: 1800, easing: (x) => x * (2 - x) });
@@ -172,7 +174,7 @@ export function MapStage({ variant = "main", res: resProp, onMap }: { variant?: 
     if (projection === "tilt") {
       let dead = false;
       void demOnline().then((online) => {
-        if (dead || !styleLoaded(map) || useApp.getState().projection !== "tilt") return;
+        if (dead || !styleLoaded(map) || mlProj(useApp.getState().projection) !== "tilt") return;
         if (!online) ensureLocalDem();
         if (!map.getSource("gz-dem")) map.addSource("gz-dem", online ? { type: "raster-dem", tiles: [TERRAIN_TILES], encoding: "terrarium", tileSize: 256, maxzoom: 10 } : { type: "raster-dem", tiles: [LOCAL_DEM], encoding: "terrarium", tileSize: 256, maxzoom: 2 });
         try { map.setTerrain({ source: "gz-dem", exaggeration: online ? 4 : 6 }); } catch { /* terrain unsupported on this GPU */ }
@@ -379,7 +381,7 @@ export function MapStage({ variant = "main", res: resProp, onMap }: { variant?: 
     if (!map || !ready || variant !== "main") return;
     if (flownPage.current === page) return;
     flownPage.current = page;
-    const tilt = useApp.getState().projection === "tilt" ? { pitch: 55, bearing: -15 } : {};
+    const tilt = mlProj(useApp.getState().projection) === "tilt" ? { pitch: 55, bearing: -15 } : {};
     if (page === "domestic" && !selection) map.flyTo({ center: [53.5, 32.6], zoom: 4.9 + zAdj(), duration: 1600, curve: 1.4, essential: true, ...tilt });
     if (page === "global" && !selection) map.flyTo({ center: [52, 38.5], zoom: 3.75 + zAdj(), duration: 1600, essential: true, ...tilt });
   }, [ready, page]);
@@ -430,7 +432,8 @@ export function MapStage({ variant = "main", res: resProp, onMap }: { variant?: 
     // Callout: a target ring on the flow with a leader line to a small glass card.
     let marker: maplibregl.Marker | null = null;
     let cleanupPlace = () => undefined as void;
-    if (pick) {
+    const st0 = useApp.getState().projection;
+    if (pick && st0 !== "earth" && st0 !== "atlas") {
       const info = calloutInfo(selection!, res);
       if (info) {
         const el = document.createElement("div");
@@ -444,7 +447,7 @@ export function MapStage({ variant = "main", res: resProp, onMap }: { variant?: 
       }
     }
     return () => { marker?.remove(); cleanupPlace(); };
-  }, [ready, selection, basemap, theme, variant, dataTick, res]);
+  }, [ready, selection, basemap, theme, variant, dataTick, res, useApp((s) => s.projection)]);
 
   // ── Motion: opt-in flow, the follow vehicle, nothing else moves by default ──
   useEffect(() => {
@@ -485,6 +488,8 @@ export function MapStage({ variant = "main", res: resProp, onMap }: { variant?: 
     let shown = false;
     const tick = (now: number) => {
       raf = requestAnimationFrame(tick);
+      const ep = useApp.getState();
+      if (variant === "main" && (ep.projection === "earth" || ep.projection === "atlas") && ep.page === "global" && !ep.drawing) return; // the Three.js globe is on top
       const t = (now - start) / 1000;
       const b = builtRef.current;
       if (animate && b && !reduce) {

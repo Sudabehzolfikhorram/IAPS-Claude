@@ -8,15 +8,17 @@ import type { Map as MLMap } from "maplibre-gl";
 
 /** Quick jump to Iran or back out to the world, keeping the current 3D tilt. */
 function flyView(v: { center: [number, number]; zoom: number }, pitch: number) {
+  const st = useApp.getState();
+  const e = (window as unknown as { __gzEarth?: { fly: (lng: number, lat: number, d: number) => void } }).__gzEarth;
+  if (e && (st.projection === "earth" || st.projection === "atlas")) { if (st.selection) st.select(null); e.fly(v.center[0], v.center[1], v.zoom > 4 ? 3.4 : 6.2); return; }
   const m = (window as unknown as { __gzMap?: Record<string, MLMap> }).__gzMap?.main;
   if (!m) return;
-  const st = useApp.getState();
   if (st.selection) st.select(null);
   const adj = window.innerWidth < 768 ? -0.9 : window.innerWidth < 1200 ? -0.35 : 0;
   m.flyTo({ center: v.center, zoom: v.zoom + adj, pitch: st.projection === "flat" ? 0 : st.projection === "tilt" ? 55 : pitch, bearing: 0, duration: 2200, curve: 1.3, essential: true });
 }
 
-const PROJ: [Projection, string, typeof Global][] = [["globe", "کره", Global], ["flat", "دوبعدی", Map], ["tilt", "سه‌بعدی", I3DRotate]];
+const PROJ: [Projection, string, typeof Global][] = [["earth", "زمین واقعی", Global], ["atlas", "اطلس ساده", Global], ["globe", "کره‌ی نقشه", Global], ["flat", "دوبعدی", Map], ["tilt", "سه‌بعدی با ارتفاع", I3DRotate]];
 
 /** Shows only the current view; the other two unfold on click. */
 function ViewSwitch() {

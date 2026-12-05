@@ -7,7 +7,7 @@ import { defaultPlan, describeChanges, runPlan, type PlanInput, type PlanResult,
 export type Theme = "light" | "dark";
 export type Page = "global" | "domestic";
 export type Basemap = "oceanix" | "command" | "relief" | "map" | "bluemarble" | "night" | "modis";
-export type Projection = "globe" | "flat" | "tilt";
+export type Projection = "earth" | "atlas" | "globe" | "flat" | "tilt";
 export type ColorBy = "mode" | "risk" | "scenario" | "commodity";
 export type PanelId = "issues" | "scenario" | "routes" | "events" | "layers" | "saved";
 export type Selection =
@@ -85,7 +85,7 @@ export const useApp = create<State>((set, get) => ({
   theme: initialTheme,
   page: "global",
   basemap: "oceanix",
-  projection: "globe",
+  projection: "earth",
   colorBy: "mode",
   labels: true,
   animate: true,
