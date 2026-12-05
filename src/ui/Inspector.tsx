@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ArrowRight, CloseCircle, Edit2, Location, MagicStar, Maximize4, Pause, Play, Routing2, Trash } from "iconsax-reactjs";
 import { commodityFa, countryFa, domLinks, gateways, hubs, legMode, loadingCountryIso, modeFa, networkCountries, routes, statusFa, type DMode } from "../data/model";
 import { SAMPLE_FLOWS } from "../data/samples";
@@ -25,6 +25,8 @@ function headOf(sel: NonNullable<Selection>): { kicker: string; title: string } 
 export function Inspector() {
   const sel = useApp((s) => s.selection), set = useApp((s) => s.set), back = useApp((s) => s.back), history = useApp((s) => s.history), full = useApp((s) => s.full);
   const [min, setMin] = useState(false);
+  // The sheet docks under the map: the map area shrinks to the space above it instead of being covered.
+  useEffect(() => { document.documentElement.dataset.sheet = sel && !full ? (min ? "min" : "1") : "0"; }, [sel, full, min]);
   if (!sel || full) return null;
   const flow = sel.kind === "route" || sel.kind === "sample" || sel.kind === "domlink";
   const h = headOf(sel);
@@ -111,48 +113,84 @@ function RouteCard({ id }: { id: string }) {
   const kmTot = r.legs.reduce((s, l) => s + l.km, 0);
   const issues = res.issues.filter((i) => i.at?.routeId === id);
   const capDefault = Math.round(Math.max(...r.monthly) * plan.headroom);
+  const share = a?.kt ?? 0, dPlan = share - c.planKt;
+  const tone = c.excluded || issues.some((i) => i.tone === "bad") ? "bad" : issues.length || c.risk >= 0.5 ? "warn" : "ok";
+  const verdict = c.excluded ? "کنار رفته از سناریو" : tone === "bad" ? "نیاز به اقدام" : tone === "warn" ? "زیر نظر" : "روی برنامه";
   return (
-    <div className="sheet-grid">
-    <Group title="وضعیت و عددها">
-      <div className="flex flex-wrap items-center gap-1.5 text-[12px] text-ink-3"><span className="size-2 rounded-full" style={{ background: commColor(plan.commodities, r.commodity) }} />{commodityFa[r.commodity]} · {countryFa[r.country] ?? r.country} · <span style={{ color: statusFa[r.status]?.tone === "bad" ? "var(--bad)" : undefined }}>{statusFa[r.status]?.fa}</span></div>
-      <div className="mt-2 grid grid-cols-[repeat(auto-fit,minmax(100px,1fr))] gap-1.5">
-        <Stat k="سهم سناریو" v={`${fa(a?.kt ?? 0, 1)} هزار تن`} />
-        <Stat k="برنامه" v={`${fa(c.planKt, 1)} هزار تن`} />
-        <Stat k="بهای تمام‌شده" v={`${fa(c.landed, 1)} $/t`} />
-        <Stat k="زمان" v={`${fa(c.eta, 1)} روز`} />
-        <Stat k="ریسک" v={fa(c.risk, 2)} tone={c.risk >= 0.5 ? "bad" : undefined} />
-      </div>
-      {c.excluded && <p className="mt-2 rounded-xl bg-[color-mix(in_oklch,var(--bad)_8%,transparent)] px-3 py-2 text-[12px] text-bad">کنار رفته: {c.excluded}</p>}
-      {issues.map((i) => <div key={i.id} className="mt-2"><IssueCard issue={i} /></div>)}
-    </Group>
-    <Group title="مسیر و حرکت محموله">
-      <div className="flex h-8 overflow-hidden rounded-xl">
-        {r.legs.map((l, i) => (
-          <div key={i} title={`${l.from} ← ${l.to}`} className="flex min-w-8 items-center justify-center gap-1 border-s border-white/40 text-[11px] font-bold text-white first:border-0" style={{ flex: l.km / kmTot, background: `var(--${legMode(l)})` }}>
-            <ModeIcon mode={legMode(l)} size={13} variant="Bold" color="#fff" />{l.km / kmTot > 0.16 && <span className="num">{fa(Math.round(l.km))} km</span>}
-          </div>
-        ))}
-      </div>
-      <Hops legs={r.legs.map((l) => ({ from: l.from, to: l.to, mode: legMode(l), km: l.km }))} />
-    </Group>
-    <Group title="ویرایش و آزمودن">
-      <p className="text-[12px] leading-6 text-ink-2">ظرفیت، کرایه، تأخیر یا ریسک این مسیر را تغییر دهید تا اثرش را روی کل سناریو ببینید.</p>
-      <button className="btn mt-2 h-8! border border-line text-[12px]! text-brand!" aria-expanded={edit} onClick={() => setEdit(!edit)}><Edit2 size={14} color="currentColor" />{edit ? "بستن ویرایش" : "ویرایش فرض‌های این مسیر"}{plan.overrides[id] ? " · تغییر داده شده" : ""}</button>
-      {edit && <div className="mt-2 rounded-2xl border border-line p-3 rise">
-        <div className="flex items-center justify-between"><h4 className="text-[13px] font-bold">فرض‌های این مسیر <span className="lock lock-off ms-1">قابل ویرایش</span></h4>
-          <label className="flex items-center gap-2 text-[12px]"><input type="checkbox" className="size-4 accent-[var(--brand)]" checked={!!o.disabled} onChange={(e) => setO({ disabled: e.target.checked })} />بستن مسیر</label>
+    <div className="space-y-3">
+      {/* 1. The answer first: is this route doing its job, and at what cost */}
+      <div className="kpi-strip">
+        <div className="kpi verdict" data-tone={tone}>
+          <span className="k">وضعیت</span>
+          <span className="v">{verdict}</span>
+          <span className="s">{statusFa[r.status]?.fa} · {issues.length ? `${fa(issues.length)} هشدار` : "بدون هشدار"}</span>
         </div>
-        <div className="mt-2 grid grid-cols-2 gap-x-5 gap-y-2">
-          <Slider label="ظرفیت ماهانه" unit="هزار تن" min={0} max={Math.max(60, capDefault * 2)} step={1} value={o.capacityKt ?? capDefault} onChange={(v) => setO({ capacityKt: v })} />
-          <Slider label="تغییر کرایه" unit="٪" min={-30} max={60} step={5} value={o.freightPct ?? 0} onChange={(v) => setO({ freightPct: v })} signed />
-          <Slider label="تأخیر" unit="روز" min={-5} max={20} step={1} value={o.etaAdd ?? 0} onChange={(v) => setO({ etaAdd: v })} signed />
-          <Slider label="تغییر ریسک" unit="" min={-0.2} max={0.4} step={0.01} value={o.riskAdd ?? 0} onChange={(v) => setO({ riskAdd: v })} d={2} signed />
+        <div className="kpi"><span className="k">سهم این مسیر</span><span className="v num">{fa(share, 1)}<small> هزار تن</small></span><span className="s num" style={{ color: Math.abs(dPlan) < 0.05 ? undefined : dPlan > 0 ? "var(--ok)" : "var(--bad)" }}>{Math.abs(dPlan) < 0.05 ? "مثل برنامه" : `${dPlan > 0 ? "+" : "−"}${fa(Math.abs(dPlan), 1)} نسبت به برنامه`}</span></div>
+        <div className="kpi"><span className="k">بهای تمام‌شده</span><span className="v num">{fa(c.landed, 1)}<small> $/t</small></span><span className="s num">خرید {fa(r.purchase, 1)} + حمل</span></div>
+        <div className="kpi"><span className="k">زمان تحویل</span><span className="v num">{fa(c.eta, 1)}<small> روز</small></span><span className="s num">{fa(Math.round(kmTot))} کیلومتر</span></div>
+        <div className="kpi" data-tone={c.risk >= 0.5 ? "bad" : c.risk >= 0.35 ? "warn" : "ok"}><span className="k">ریسک</span><span className="v num">{fa(c.risk, 2)}</span><span className="s"><span className="riskbar"><i style={{ width: `${Math.min(100, c.risk * 100)}%` }} /></span></span></div>
+      </div>
+      {/* 2. Where it goes, end to end, across the full width */}
+      <Group title="مسیر از مبدأ تا مقصد">
+        <Journey legs={r.legs.map((l) => ({ from: l.from, to: l.to, mode: legMode(l), km: l.km }))} />
+      </Group>
+      {/* 3. What to do about it */}
+      <div className="sheet-grid">
+        <Group title={issues.length || c.excluded ? "هشدارها و راهکار" : "هشدارها"}>
+          {c.excluded && <p className="mb-2 rounded-xl bg-[color-mix(in_oklch,var(--bad)_8%,transparent)] px-3 py-2 text-[12px] text-bad">کنار رفته: {c.excluded}</p>}
+          {issues.map((i) => <div key={i.id} className="mb-2"><IssueCard issue={i} /></div>)}
+          {!issues.length && !c.excluded && <p className="flex items-center gap-2 text-[12.5px] text-ink-2"><span className="size-2 rounded-full bg-[var(--ok)]" />این مسیر هشدار یا اختلالی ندارد.</p>}
+        </Group>
+        <Related id={id} />
+        <Group title="ویرایش و آزمودن">
+          <p className="text-[12px] leading-6 text-ink-2">ظرفیت، کرایه، تأخیر یا ریسک این مسیر را تغییر دهید تا اثرش را روی کل سناریو ببینید.</p>
+          <button className="btn mt-2 h-8! border border-line text-[12px]! text-brand!" aria-expanded={edit} onClick={() => setEdit(!edit)}><Edit2 size={14} color="currentColor" />{edit ? "بستن ویرایش" : "ویرایش فرض‌های این مسیر"}{plan.overrides[id] ? " · تغییر داده شده" : ""}</button>
+          {edit && <div className="mt-2 rounded-2xl border border-line p-3 rise">
+            <div className="flex items-center justify-between"><h4 className="text-[13px] font-bold">فرض‌های این مسیر</h4>
+              <label className="flex items-center gap-2 text-[12px]"><input type="checkbox" className="size-4 accent-[var(--brand)]" checked={!!o.disabled} onChange={(e) => setO({ disabled: e.target.checked })} />بستن مسیر</label>
+            </div>
+            <div className="mt-2 grid grid-cols-1 gap-y-2">
+              <Slider label="ظرفیت ماهانه" unit="هزار تن" min={0} max={Math.max(60, capDefault * 2)} step={1} value={o.capacityKt ?? capDefault} onChange={(v) => setO({ capacityKt: v })} />
+              <Slider label="تغییر کرایه" unit="٪" min={-30} max={60} step={5} value={o.freightPct ?? 0} onChange={(v) => setO({ freightPct: v })} signed />
+              <Slider label="تأخیر" unit="روز" min={-5} max={20} step={1} value={o.etaAdd ?? 0} onChange={(v) => setO({ etaAdd: v })} signed />
+              <Slider label="تغییر ریسک" unit="" min={-0.2} max={0.4} step={0.01} value={o.riskAdd ?? 0} onChange={(v) => setO({ riskAdd: v })} d={2} signed />
+            </div>
+            <p className="mt-2 text-[11px] text-ink-3"><span className="lock lock-on">قفل</span> بهای خرید {fa(r.purchase, 1)} دلار و مسافت {fa(Math.round(r.km))} کیلومتر از IAPS می‌آیند و ثابت‌اند.</p>
+            {plan.overrides[id] && <button className="btn mt-2 h-7! text-[11.5px]!" onClick={() => { const { [id]: _, ...rest } = plan.overrides; void _; setPlan({ overrides: rest }); }}><Trash size={13} color="currentColor" />برگرداندن به داده‌ی برنامه</button>}
+          </div>}
+        </Group>
+      </div>
+    </div>
+  );
+}
+
+/** The route as one horizontal line that fills the width: stops as nodes, legs sized by distance, the followed shipment lit up. */
+export function Journey({ legs }: { legs: { from: string; to: string; mode: DMode; km: number }[] }) {
+  const follow = useApp((s) => s.follow), hop = useApp((s) => s.followHop), set = useApp((s) => s.set);
+  const tot = legs.reduce((a, l) => a + l.km, 0);
+  return (
+    <div>
+      <div className="journey">
+        {legs.map((l, i) => {
+          const active = follow && i === hop, done = follow && i < hop;
+          return (
+            <div key={i} className="seg" data-active={active} data-done={done} style={{ flexGrow: tot ? Math.max(0.6, (l.km / tot) * legs.length) : 1, ["--c" as string]: `var(--${l.mode})` }}>
+              <span className="node"><ModeIcon mode={l.mode} size={12} variant="Bold" color="#fff" /></span>
+              <span className="line" />
+              <span className="name">{l.from}{i === 0 && <em>مبدأ</em>}</span>
+              <span className="meta num">{modeFa[l.mode]}{l.km ? ` · ${fa(Math.round(l.km))} کیلومتر` : ""}{active ? " · در حرکت" : ""}</span>
+            </div>
+          );
+        })}
+        <div className="seg end" data-active={follow && hop >= legs.length}>
+          <span className="node"><Location size={12} color="#fff" variant="Bold" /></span>
+          <span className="name">{legs[legs.length - 1].to}<em>مقصد</em></span>
         </div>
-        <p className="mt-2 text-[11px] text-ink-3"><span className="lock lock-on">قفل</span> بهای خرید {fa(r.purchase, 1)} دلار و مسافت {fa(Math.round(r.km))} کیلومتر از IAPS می‌آیند و ثابت‌اند.</p>
-        {plan.overrides[id] && <button className="btn mt-2 h-7! text-[11.5px]!" onClick={() => { const { [id]: _, ...rest } = plan.overrides; void _; setPlan({ overrides: rest }); }}><Trash size={13} color="currentColor" />برگرداندن به داده‌ی برنامه</button>}
-      </div>}
-    </Group>
-    <Related id={id} />
+      </div>
+      <div className="mt-3 flex items-center gap-2">
+        <button className="btn btn-primary h-8! text-[12px]!" aria-pressed={follow} onClick={() => set({ follow: !follow, followHop: 0 })}>{follow ? <Pause size={14} color="currentColor" /> : <Play size={14} color="currentColor" />}{follow ? "توقف" : "دنبال کردن محموله"}</button>
+        <span className="text-[11.5px] text-ink-3">{follow ? "محموله روی نقشه حرکت می‌کند و ایستگاه فعلی این‌جا روشن می‌شود." : `${fa(legs.length)} بخش${tot ? ` · ${fa(Math.round(tot))} کیلومتر` : ""}`}</span>
+      </div>
     </div>
   );
 }
@@ -197,7 +235,7 @@ function SampleCard({ id }: { id: string }) {
           <div className="text-[12px] text-ink-3">{commodityFa[s.commodity] ?? s.commodity} · خارج از داده‌ی IAPS</div>
           <p className="mt-2 text-[12.5px] leading-6 text-ink-2">برای نشان دادن رقبای خرید و الگوی حمل در دنیا. حجم حدود {fa(s.kt)} هزار تن در ماه، عدد نمایشی است و وارد محاسبه‌ی سناریو نمی‌شود.</p>
         </Group>
-        <Group title="مسیر و حرکت محموله"><Hops legs={s.legs.map((l) => ({ from: l.from, to: l.to, mode: l.mode, km: 0 }))} /></Group>
+        <Group title="مسیر از مبدأ تا مقصد" className="col-span-full"><Journey legs={s.legs.map((l) => ({ from: l.from, to: l.to, mode: l.mode, km: 0 }))} /></Group>
       </div>
     </>
   );

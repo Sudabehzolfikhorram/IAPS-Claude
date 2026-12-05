@@ -64,7 +64,7 @@ function framePad() {
   const st = useApp.getState();
   const wide = st.panel === "scenario" || st.panel === "issues";
   // The bottom sheet takes up to ~38% of the height when something is picked.
-  return { top: 150, bottom: st.selection ? Math.min(380, window.innerHeight * 0.38) + 100 : 120, left: 60, right: 60 + (st.panel ? (wide ? 780 : 372) : 0) };
+  return { top: 150, bottom: 110, left: 60, right: 60 + (st.panel ? (wide ? 780 : 372) : 0) };
 }
 const EMPTY = { type: "FeatureCollection", features: [] } as unknown as GeoJSON.GeoJSON;
 /** The Three.js views (earth, atlas) sit on top; underneath MapLibre keeps a globe so switching back is instant. */

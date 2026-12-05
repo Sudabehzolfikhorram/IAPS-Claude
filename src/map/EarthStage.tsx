@@ -515,7 +515,7 @@ export function EarthStage() {
     const [lng, lat] = v2ll(c);
     // Aim a little south of the route so it sits in the upper half, clear of the bottom sheet.
     const sp = spread / DEG;
-    api.current.fly(lng, lat - Math.max(9, Math.min(22, sp * 1.1)), Math.min(9, Math.max(3.9, 3.3 + spread * 4.6)));
+    api.current.fly(lng, lat, Math.min(9, Math.max(2.95, 2.7 + spread * 4.6)));
   }, [selection]);
 
   return (
