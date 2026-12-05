@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { CloseCircle, MessageText1, Send2, MagicStar } from "iconsax-reactjs";
+import { CloseCircle, MessageText1, Send2 } from "iconsax-reactjs";
 import { commodityFa, commodityList, gateways, hubs, networkCountries } from "../data/model";
 import { provinces } from "../data/iran";
 import { fa } from "../engine/scenario";
@@ -82,31 +82,20 @@ function answer(q0: string): Msg {
 
 const SUGGEST = ["چرا کمبود داریم؟", "اگر آذربایجان بسته شود؟", "۳ روزه چقدر می‌رسد؟", "ذرت را هم اضافه کن", "بهترین مسیر", "وضعیت تهران"];
 
-export function Assistant() {
-  const open = useApp((s) => s.assistant), set = useApp((s) => s.set);
-  const busy = useApp((s) => !!s.panel || !!s.selection);
-  const [msgs, setMsgs] = useState<Msg[]>([{ who: "ai", text: "سلام. درباره‌ی همین سناریو بپرسید یا بگویید چه چیزی را بیازمایم. هر پاسخ مستقیم از عددهای موتور محاسبه می‌آید و روی نقشه هم نشان داده می‌شود." }]);
+const hello: Msg = { who: "ai", text: "سلام. درباره‌ی همین سناریو بپرسید یا بگویید چه چیزی را بیازمایم. هر پاسخ مستقیم از عددهای موتور محاسبه می‌آید و روی نقشه هم نشان داده می‌شود." };
+// One conversation shared by the side panel and the full-screen view.
+let shared: Msg[] = [hello];
+
+/** Messages, suggestions and the input box. */
+export function Chat({ suggest = SUGGEST, compact = false }: { suggest?: string[]; compact?: boolean }) {
+  const [msgs, setMsgs] = useState<Msg[]>(shared);
   const [q, setQ] = useState("");
   const end = useRef<HTMLDivElement>(null);
-  useEffect(() => { end.current?.scrollIntoView({ behavior: "smooth", block: "end" }); }, [msgs, open]);
+  useEffect(() => { shared = msgs; end.current?.scrollIntoView({ behavior: "smooth", block: "end" }); }, [msgs]);
   const ask = (text: string) => { if (!text.trim()) return; setMsgs((m) => [...m, { who: "me", text }, answer(text)]); setQ(""); };
-  if (!open && busy && window.innerWidth < 768) return null;
-  if (!open) return (
-    <button className="gz-assist-fab island no-print pointer-events-auto flex items-center gap-2 px-4 py-3 text-[13px] font-bold" style={{ ["--radius" as string]: "999px" }} onClick={() => set({ assistant: true })}>
-      <MagicStar size={18} color="var(--brand)" variant="Bold" />دستیار سناریو
-    </button>
-  );
   return (
-    <aside className="gz-assist island no-print pointer-events-auto rise" aria-label="دستیار سناریو">
-      <div className="flex items-start gap-2 border-b border-line p-4 pb-3">
-        <span className="grid size-9 place-items-center rounded-xl bg-brand-soft"><MessageText1 size={18} color="var(--brand)" variant="Bold" /></span>
-        <div className="min-w-0 flex-1">
-          <h2 className="text-[15px] font-extrabold">دستیار سناریو</h2>
-          <p className="text-[11px] leading-5 text-ink-3">قاعده‌محور و روی همین داده؛ مدل زبانی نیست و چیزی را حدس نمی‌زند.</p>
-        </div>
-        <button className="icon-btn" aria-label="بستن دستیار" onClick={() => set({ assistant: false })}><CloseCircle size={18} color="currentColor" /></button>
-      </div>
-      <div className="flex-1 space-y-2 overflow-y-auto p-3" aria-live="polite">
+    <>
+      <div className="min-h-0 flex-1 space-y-2 overflow-y-auto p-3" aria-live="polite">
         {msgs.map((m, i) => (
           <div key={i} className={`flex ${m.who === "me" ? "justify-start" : "justify-end"}`}>
             <div className={`max-w-[88%] whitespace-pre-line rounded-2xl px-3 py-2 text-[12.5px] leading-6 ${m.who === "me" ? "bg-brand text-brand-ink" : "bg-control"}`}>
@@ -117,11 +106,29 @@ export function Assistant() {
         ))}
         <div ref={end} />
       </div>
-      <div className="flex flex-wrap gap-1 px-3 pb-2">{SUGGEST.map((s) => <button key={s} className="chip h-7!" onClick={() => ask(s)}>{s}</button>)}</div>
+      <div className={`flex flex-wrap gap-1 px-3 pb-2 ${compact ? "max-h-20 overflow-y-auto" : ""}`}>{suggest.map((s) => <button key={s} className="chip h-7!" onClick={() => ask(s)}>{s}</button>)}</div>
       <form className="flex items-center gap-1.5 border-t border-line p-3" onSubmit={(e) => { e.preventDefault(); ask(q); }}>
         <input className="field h-10! flex-1" value={q} onChange={(e) => setQ(e.target.value)} placeholder="بپرسید یا دستور دهید…" aria-label="پیام به دستیار" />
         <button className="btn btn-primary size-10! justify-center p-0!" aria-label="ارسال"><Send2 size={17} color="currentColor" variant="Bold" /></button>
       </form>
+    </>
+  );
+}
+
+export function Assistant() {
+  const open = useApp((s) => s.assistant), set = useApp((s) => s.set), full = useApp((s) => s.full);
+  if (!open || full) return null;
+  return (
+    <aside className="gz-assist island no-print pointer-events-auto rise" aria-label="دستیار سناریو">
+      <div className="flex items-start gap-2 border-b border-line p-4 pb-3">
+        <span className="grid size-9 place-items-center rounded-xl bg-brand-soft"><MessageText1 size={18} color="var(--brand)" variant="Bold" /></span>
+        <div className="min-w-0 flex-1">
+          <h2 className="text-[15px] font-extrabold">دستیار سناریو</h2>
+          <p className="text-[11px] leading-5 text-ink-3">قاعده‌محور و روی همین داده؛ مدل زبانی نیست و چیزی را حدس نمی‌زند.</p>
+        </div>
+        <button className="icon-btn" aria-label="بستن دستیار" onClick={() => set({ assistant: false })}><CloseCircle size={18} color="currentColor" /></button>
+      </div>
+      <Chat />
     </aside>
   );
 }

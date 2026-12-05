@@ -5,6 +5,8 @@ import { dateLabel, dayToDate, monthPeriod, monthStart, PLAN_DAYS, PLAN_MONTHS, 
 import { fa } from "../engine/scenario";
 import { useApp } from "../state";
 import { commColor } from "../map/colors";
+import { PanelTabs } from "./Rail";
+import { MagicStar } from "iconsax-reactjs";
 
 export function Mark({ size = 28 }: { size?: number }) {
   return (
@@ -38,7 +40,8 @@ function CommodityPicker() {
     const next = cs.includes(c) ? cs.filter((x) => x !== c) : [...cs, c];
     if (next.length) setPlan({ commodities: next });
   };
-  const label = cs.length === 1 ? commodityList.find((c) => c.code === cs[0])!.fa : `${commodityList.find((c) => c.code === cs[0])!.fa} و ${fa(cs.length - 1)} کالای دیگر`;
+  const all = cs.length === commodityList.length;
+  const label = all ? `همه‌ی کالاها · ${fa(cs.length)}` : cs.length === 1 ? commodityList.find((c) => c.code === cs[0])!.fa : `${fa(cs.length)} کالا از ${fa(commodityList.length)}`;
   return (
     <div ref={ref} className="relative">
       <button className="btn gap-2 font-bold text-ink" aria-haspopup="listbox" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
@@ -48,9 +51,12 @@ function CommodityPicker() {
       {open && (
         <div className="island rise absolute top-12 start-0 z-40 w-[320px] p-1.5" style={{ ["--radius" as string]: "18px" }}>
           <div className="flex items-center justify-between px-3 pb-1 pt-2 text-[11.5px] text-ink-3">
-            <span>چند کالا را با هم انتخاب کنید؛ بارهای هم‌مسیر تجمیع می‌شوند.</span>
+            <span className="font-bold text-ink">کالاهای روی نقشه</span>
+            <span className="num">{fa(cs.length)} از {fa(commodityList.length)} انتخاب شده</span>
           </div>
-          <div className="flex gap-1 px-2 pb-1.5">
+          <p className="px-3 pb-1.5 text-[11.5px] leading-5 text-ink-2">پیش‌فرض همه‌ی کالاها دیده می‌شوند. با زدن هر کالا آن را کم یا اضافه کنید؛ بارهای هم‌مسیر خودکار تجمیع می‌شوند.</p>
+          <div className="flex flex-wrap gap-1 px-2 pb-1.5">
+            <button className="chip h-7!" aria-pressed={all} onClick={() => setPlan({ commodities: commodityList.map((c) => c.code) })}>همه‌ی کالاها</button>
             <button className="chip h-7!" onClick={() => setPlan({ commodities: ["CORN", "BARLEY", "SOYBEAN", "SOYMEAL"] })}>خوراک دام</button>
             <button className="chip h-7!" onClick={() => setPlan({ commodities: ["WHEAT", "RICE", "SUGAR", "EDIBLE_OIL"] })}>سبد خانوار</button>
           </div>
@@ -143,7 +149,7 @@ function PeriodPicker() {
 }
 
 export function TopBar() {
-  const page = useApp((s) => s.page), theme = useApp((s) => s.theme), set = useApp((s) => s.set);
+  const page = useApp((s) => s.page), theme = useApp((s) => s.theme), set = useApp((s) => s.set), assistant = useApp((s) => s.assistant);
   useEffect(() => {
     document.documentElement.classList.toggle("dark", theme === "dark");
     localStorage.setItem("gz-theme", theme);
@@ -163,9 +169,12 @@ export function TopBar() {
         <button role="tab" aria-selected={page === "domestic"} className="btn" onClick={() => set({ page: "domestic", selection: null, history: [] })}><Map1 size={16} color="currentColor" /><span className="max-md:hidden">توزیع داخلی</span><span className="md:hidden">داخلی</span></button>
       </nav>
       <span className="h-6 w-px bg-line-strong" />
+      <PanelTabs />
+      <span className="h-6 w-px bg-line-strong" />
       <CommodityPicker />
       <PeriodPicker />
-      <button className="icon-btn ms-1" aria-label={theme === "dark" ? "حالت روشن" : "حالت تیره"} onClick={() => set({ theme: theme === "dark" ? "light" : "dark" })}>
+      <button className="icon-btn ms-1" aria-pressed={assistant} aria-label="دستیار سناریو" title="دستیار سناریو" onClick={() => set({ assistant: !assistant })}><MagicStar size={18} color="currentColor" variant={assistant ? "Bold" : "Linear"} /></button>
+      <button className="icon-btn" aria-label={theme === "dark" ? "حالت روشن" : "حالت تیره"} onClick={() => set({ theme: theme === "dark" ? "light" : "dark" })}>
         {theme === "dark" ? <Sun1 size={18} color="currentColor" /> : <Moon size={18} color="currentColor" />}
       </button>
     </header>

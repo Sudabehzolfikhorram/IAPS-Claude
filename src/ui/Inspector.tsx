@@ -1,35 +1,70 @@
 import { useState } from "react";
-import { ArrowRight, CloseCircle, Edit2, Location, Pause, Play, Routing2, Trash } from "iconsax-reactjs";
+import { ArrowRight, CloseCircle, Edit2, Location, MagicStar, Maximize4, Pause, Play, Routing2, Trash } from "iconsax-reactjs";
 import { commodityFa, countryFa, domLinks, gateways, hubs, legMode, loadingCountryIso, modeFa, networkCountries, routes, statusFa, type DMode } from "../data/model";
 import { SAMPLE_FLOWS } from "../data/samples";
 import { cities, facilities, facilityFa, provinceById, provinces, type FacilityType } from "../data/iran";
 import { fa } from "../engine/scenario";
-import { useApp } from "../state";
+import { useApp, type Selection } from "../state";
 import { commColor } from "../map/colors";
 import { IssueCard, Slider, Stat } from "./common";
 import { ModeIcon } from "./icons";
 
+/** Title line for the sheet header, per selection kind. */
+function headOf(sel: NonNullable<Selection>): { kicker: string; title: string } {
+  if (sel.kind === "route") { const r = routes.find((x) => x.id === sel.id); return r ? { kicker: `مسیر ${commodityFa[r.commodity]} · ${countryFa[r.country] ?? r.country}`, title: `${r.loadingFa} ← ${gateways[r.gateway].fa}` } : { kicker: "مسیر", title: sel.id }; }
+  if (sel.kind === "sample") { const x = SAMPLE_FLOWS.find((y) => y.id === sel.id); return { kicker: "جریان نمونه‌ی جهانی", title: x?.title ?? sel.id }; }
+  if (sel.kind === "domlink") { const l = domLinks.find((x) => x.id === sel.id); return { kicker: "توزیع داخلی", title: l ? `${gateways[l.gateway].fa} ← ${hubs[l.hub].fa}` : sel.id }; }
+  if (sel.kind === "gateway") return { kicker: "مبدأ ورود به ایران", title: gateways[sel.id]?.fa ?? sel.id };
+  if (sel.kind === "hub") return { kicker: "انبار استانی", title: hubs[sel.id]?.fa ?? sel.id };
+  if (sel.kind === "province") return { kicker: "استان", title: provinceById[sel.id]?.fa ?? sel.id };
+  if (sel.kind === "facility") return { kicker: "تأسیسات", title: sel.name };
+  return { kicker: "کشور", title: sel.kind === "country" ? (networkCountries[sel.iso]?.fa ?? sel.name ?? sel.iso) : "" };
+}
+
+/** Bottom sheet: what was picked, grouped by what the user needs next. */
 export function Inspector() {
-  const sel = useApp((s) => s.selection), set = useApp((s) => s.set), back = useApp((s) => s.back), history = useApp((s) => s.history), assistant = useApp((s) => s.assistant);
-  if (!sel) return null;
+  const sel = useApp((s) => s.selection), set = useApp((s) => s.set), back = useApp((s) => s.back), history = useApp((s) => s.history), full = useApp((s) => s.full);
+  const [min, setMin] = useState(false);
+  if (!sel || full) return null;
+  const flow = sel.kind === "route" || sel.kind === "sample" || sel.kind === "domlink";
+  const h = headOf(sel);
   return (
-    <section key={JSON.stringify(sel)} data-shift={assistant} className="gz-inspector island no-print pointer-events-auto absolute z-20 flex flex-col rise" aria-label="جزئیات">
-      <div className="absolute end-2 top-2 z-10 flex gap-0.5">
+    <section key={JSON.stringify(sel)} data-min={min} className="gz-sheet island no-print pointer-events-auto absolute z-20 flex flex-col sheet-up" aria-label="جزئیات">
+      <header className="flex items-center gap-2 border-b border-line px-4 py-2.5">
+        <button className="sheet-grip" aria-label={min ? "باز کردن" : "جمع کردن"} onClick={() => setMin(!min)}><span /></button>
+        {history.length > 0 && <button className="icon-btn size-8!" aria-label="بازگشت" title="بازگشت" onClick={back}><ArrowRight size={16} color="currentColor" /></button>}
+        <div className="min-w-0 flex-1 leading-tight">
+          <div className="truncate text-[11.5px] text-ink-3">{h.kicker}</div>
+          <h3 className="truncate text-[16px] font-extrabold">{h.title}</h3>
+        </div>
+        {flow && <button className="btn h-9! gap-1.5 border border-line" onClick={() => set({ assistant: true })}><MagicStar size={15} color="var(--brand)" variant="Bold" />تحلیل با دستیار</button>}
+        {flow && <button className="btn btn-primary h-9! gap-1.5" onClick={() => set({ full: true, assistant: false })}><Maximize4 size={15} color="currentColor" />نمای کامل سناریو</button>}
         <button className="icon-btn" aria-label="بستن" onClick={() => set({ selection: null, history: [], follow: false })}><CloseCircle size={18} color="currentColor" /></button>
-      </div>
-      {history.length > 0 && <button className="btn absolute start-2 top-2 z-10 h-8! text-[12px]!" onClick={back}><ArrowRight size={14} color="currentColor" />بازگشت</button>}
-      <div className={`min-h-0 flex-1 overflow-y-auto p-4 ${history.length ? "pt-11" : ""}`}>
-        {sel.kind === "route" && <RouteCard id={sel.id} />}
-        {sel.kind === "sample" && <SampleCard id={sel.id} />}
-        {sel.kind === "country" && <CountryCard iso={sel.iso} name={sel.name} />}
-        {sel.kind === "province" && <ProvinceCard id={sel.id} />}
-        {sel.kind === "gateway" && <GatewayCard id={sel.id} />}
-        {sel.kind === "hub" && <HubCard id={sel.id} />}
-        {sel.kind === "domlink" && <DomLinkCard id={sel.id} />}
-        {sel.kind === "facility" && <FacilityCard id={sel.id} name={sel.name} type={sel.type as FacilityType} city={sel.city} />}
-      </div>
+      </header>
+      {!min && <div className="sheet-body min-h-0 flex-1 overflow-y-auto p-4">
+        <Body sel={sel} />
+      </div>}
     </section>
   );
+}
+
+export function Body({ sel }: { sel: NonNullable<Selection> }) {
+  return (
+    <>
+      {sel.kind === "route" && <RouteCard id={sel.id} />}
+      {sel.kind === "sample" && <SampleCard id={sel.id} />}
+      {sel.kind === "country" && <div className="sheet-one"><CountryCard iso={sel.iso} name={sel.name} /></div>}
+      {sel.kind === "province" && <div className="sheet-one"><ProvinceCard id={sel.id} /></div>}
+      {sel.kind === "gateway" && <div className="sheet-one"><GatewayCard id={sel.id} /></div>}
+      {sel.kind === "hub" && <div className="sheet-one"><HubCard id={sel.id} /></div>}
+      {sel.kind === "domlink" && <div className="sheet-one"><DomLinkCard id={sel.id} /></div>}
+      {sel.kind === "facility" && <div className="sheet-one"><FacilityCard id={sel.id} name={sel.name} type={sel.type as FacilityType} city={sel.city} /></div>}
+    </>
+  );
+}
+
+function Group({ title, children, className = "" }: { title: string; children: React.ReactNode; className?: string }) {
+  return <section className={`sheet-group ${className}`}><h4 className="mb-2 text-[11.5px] font-bold tracking-wide text-ink-3">{title}</h4>{children}</section>;
 }
 
 /** Stops along the way, traceroute-style; the current hop lights up while following. */
@@ -77,12 +112,10 @@ function RouteCard({ id }: { id: string }) {
   const issues = res.issues.filter((i) => i.at?.routeId === id);
   const capDefault = Math.round(Math.max(...r.monthly) * plan.headroom);
   return (
-    <>
-      <div className="pe-8">
-        <div className="flex flex-wrap items-center gap-1.5 text-[12px] text-ink-3"><span className="size-2 rounded-full" style={{ background: commColor(plan.commodities, r.commodity) }} />{commodityFa[r.commodity]} · {countryFa[r.country] ?? r.country} · <span style={{ color: statusFa[r.status]?.tone === "bad" ? "var(--bad)" : undefined }}>{statusFa[r.status]?.fa}</span></div>
-        <h3 className="text-[18px] font-extrabold">{r.loadingFa} ← {gateways[r.gateway].fa}</h3>
-      </div>
-      <div className="mt-3 grid grid-cols-[repeat(auto-fit,minmax(100px,1fr))] gap-1.5">
+    <div className="sheet-grid">
+    <Group title="وضعیت و عددها">
+      <div className="flex flex-wrap items-center gap-1.5 text-[12px] text-ink-3"><span className="size-2 rounded-full" style={{ background: commColor(plan.commodities, r.commodity) }} />{commodityFa[r.commodity]} · {countryFa[r.country] ?? r.country} · <span style={{ color: statusFa[r.status]?.tone === "bad" ? "var(--bad)" : undefined }}>{statusFa[r.status]?.fa}</span></div>
+      <div className="mt-2 grid grid-cols-[repeat(auto-fit,minmax(100px,1fr))] gap-1.5">
         <Stat k="سهم سناریو" v={`${fa(a?.kt ?? 0, 1)} هزار تن`} />
         <Stat k="برنامه" v={`${fa(c.planKt, 1)} هزار تن`} />
         <Stat k="بهای تمام‌شده" v={`${fa(c.landed, 1)} $/t`} />
@@ -91,7 +124,9 @@ function RouteCard({ id }: { id: string }) {
       </div>
       {c.excluded && <p className="mt-2 rounded-xl bg-[color-mix(in_oklch,var(--bad)_8%,transparent)] px-3 py-2 text-[12px] text-bad">کنار رفته: {c.excluded}</p>}
       {issues.map((i) => <div key={i.id} className="mt-2"><IssueCard issue={i} /></div>)}
-      <div className="mt-3 flex h-8 overflow-hidden rounded-xl">
+    </Group>
+    <Group title="مسیر و حرکت محموله">
+      <div className="flex h-8 overflow-hidden rounded-xl">
         {r.legs.map((l, i) => (
           <div key={i} title={`${l.from} ← ${l.to}`} className="flex min-w-8 items-center justify-center gap-1 border-s border-white/40 text-[11px] font-bold text-white first:border-0" style={{ flex: l.km / kmTot, background: `var(--${legMode(l)})` }}>
             <ModeIcon mode={legMode(l)} size={13} variant="Bold" color="#fff" />{l.km / kmTot > 0.16 && <span className="num">{fa(Math.round(l.km))} km</span>}
@@ -99,7 +134,10 @@ function RouteCard({ id }: { id: string }) {
         ))}
       </div>
       <Hops legs={r.legs.map((l) => ({ from: l.from, to: l.to, mode: legMode(l), km: l.km }))} />
-      <button className="btn mt-3 h-8! border border-line text-[12px]! text-brand!" aria-expanded={edit} onClick={() => setEdit(!edit)}><Edit2 size={14} color="currentColor" />{edit ? "بستن ویرایش" : "ویرایش فرض‌های این مسیر"}{plan.overrides[id] ? " · تغییر داده شده" : ""}</button>
+    </Group>
+    <Group title="ویرایش و آزمودن">
+      <p className="text-[12px] leading-6 text-ink-2">ظرفیت، کرایه، تأخیر یا ریسک این مسیر را تغییر دهید تا اثرش را روی کل سناریو ببینید.</p>
+      <button className="btn mt-2 h-8! border border-line text-[12px]! text-brand!" aria-expanded={edit} onClick={() => setEdit(!edit)}><Edit2 size={14} color="currentColor" />{edit ? "بستن ویرایش" : "ویرایش فرض‌های این مسیر"}{plan.overrides[id] ? " · تغییر داده شده" : ""}</button>
       {edit && <div className="mt-2 rounded-2xl border border-line p-3 rise">
         <div className="flex items-center justify-between"><h4 className="text-[13px] font-bold">فرض‌های این مسیر <span className="lock lock-off ms-1">قابل ویرایش</span></h4>
           <label className="flex items-center gap-2 text-[12px]"><input type="checkbox" className="size-4 accent-[var(--brand)]" checked={!!o.disabled} onChange={(e) => setO({ disabled: e.target.checked })} />بستن مسیر</label>
@@ -113,7 +151,39 @@ function RouteCard({ id }: { id: string }) {
         <p className="mt-2 text-[11px] text-ink-3"><span className="lock lock-on">قفل</span> بهای خرید {fa(r.purchase, 1)} دلار و مسافت {fa(Math.round(r.km))} کیلومتر از IAPS می‌آیند و ثابت‌اند.</p>
         {plan.overrides[id] && <button className="btn mt-2 h-7! text-[11.5px]!" onClick={() => { const { [id]: _, ...rest } = plan.overrides; void _; setPlan({ overrides: rest }); }}><Trash size={13} color="currentColor" />برگرداندن به داده‌ی برنامه</button>}
       </div>}
-    </>
+    </Group>
+    <Related id={id} />
+    </div>
+  );
+}
+
+/** Flows tied to this one: same entry point, same origin country, or same commodity. Mirrors the fan of thin arcs on the globe. */
+export function relatedRoutes(id: string, res: ReturnType<typeof useApp.getState>["res"]) {
+  const r = routes.find((x) => x.id === id);
+  if (!r) return [];
+  const used = new Map<string, number>();
+  for (const c of Object.keys(res.per)) for (const a of res.per[c].result.allocations) used.set(a.id, a.kt);
+  return routes.filter((x) => x.id !== id && (used.get(x.id) ?? 0) > 0 && (x.gateway === r.gateway || x.country === r.country))
+    .map((x) => ({ r: x, kt: used.get(x.id)!, why: x.gateway === r.gateway && x.country === r.country ? "هم‌مبدأ و هم‌ورودی" : x.gateway === r.gateway ? `ورود از ${gateways[r.gateway].fa}` : `بارگیری در ${countryFa[r.country] ?? r.country}` }))
+    .sort((a, b) => b.kt - a.kt).slice(0, 12);
+}
+
+function Related({ id }: { id: string }) {
+  const res = useApp((s) => s.res), select = useApp((s) => s.select);
+  const rel = relatedRoutes(id, res);
+  return (
+    <Group title={`جریان‌های مرتبط · ${fa(rel.length)}`}>
+      {!rel.length && <p className="text-[12px] text-ink-3">جریان فعال دیگری با این مبدأ یا مبدأ ورود نیست.</p>}
+      <ul className="space-y-0.5">
+        {rel.map(({ r, kt, why }) => (
+          <li key={r.id}><button className="flex w-full items-center gap-2 rounded-xl px-2 py-1.5 text-start text-[12px] hover:bg-control-hover" onClick={() => select({ kind: "route", id: r.id })}>
+            <span className="h-1 w-4 shrink-0 rounded-full" style={{ background: `var(--${legMode(r.legs[0])})` }} />
+            <span className="min-w-0 flex-1"><span className="block truncate font-semibold">{r.loadingFa} ← {gateways[r.gateway].fa}</span><span className="block truncate text-[10.5px] text-ink-3">{commodityFa[r.commodity]} · {why}</span></span>
+            <span className="num text-[11px] text-ink-3">{fa(kt, 1)} هزار تن</span>
+          </button></li>
+        ))}
+      </ul>
+    </Group>
   );
 }
 
@@ -122,9 +192,13 @@ function SampleCard({ id }: { id: string }) {
   if (!s) return null;
   return (
     <>
-      <div className="pe-8"><div className="text-[12px] text-ink-3">جریان نمونه‌ی جهانی · {commodityFa[s.commodity] ?? s.commodity} · خارج از داده‌ی IAPS</div><h3 className="text-[18px] font-extrabold">{s.title}</h3></div>
-      <p className="mt-2 text-[12px] leading-6 text-ink-2">برای نشان دادن رقبای خرید و الگوی حمل در دنیا. حجم حدود {fa(s.kt)} هزار تن در ماه، عدد نمایشی است و وارد محاسبه‌ی سناریو نمی‌شود.</p>
-      <Hops legs={s.legs.map((l) => ({ from: l.from, to: l.to, mode: l.mode, km: 0 }))} />
+      <div className="sheet-grid">
+        <Group title="درباره‌ی این جریان">
+          <div className="text-[12px] text-ink-3">{commodityFa[s.commodity] ?? s.commodity} · خارج از داده‌ی IAPS</div>
+          <p className="mt-2 text-[12.5px] leading-6 text-ink-2">برای نشان دادن رقبای خرید و الگوی حمل در دنیا. حجم حدود {fa(s.kt)} هزار تن در ماه، عدد نمایشی است و وارد محاسبه‌ی سناریو نمی‌شود.</p>
+        </Group>
+        <Group title="مسیر و حرکت محموله"><Hops legs={s.legs.map((l) => ({ from: l.from, to: l.to, mode: l.mode, km: 0 }))} /></Group>
+      </div>
     </>
   );
 }

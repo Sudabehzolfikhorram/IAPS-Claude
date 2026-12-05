@@ -10,10 +10,11 @@ import { Assistant } from "./ui/Assistant";
 import { ChangeToast, CompareOverlay } from "./ui/Change";
 import { Report } from "./ui/Report";
 import { Guard } from "./ui/Guard";
+import { ScenarioFull } from "./ui/ScenarioFull";
 
 export default function App() {
   const compare = useApp((s) => s.compare);
-  const earth = useApp((s) => (s.projection === "earth" || s.projection === "atlas") && s.page === "global" && !s.drawing);
+  const earth = useApp((s) => (s.projection === "earth" || s.projection === "atlas") && !s.drawing);
   return (
     <>
       <main className="fixed inset-0 overflow-hidden print:hidden">
@@ -29,6 +30,7 @@ export default function App() {
           <Guard name="Dock"><Dock /></Guard>
           <Guard name="DrawHint"><DrawHint /></Guard>
           <Guard name="Change"><ChangeToast /></Guard>
+          <Guard name="Full"><ScenarioFull /></Guard>
         </div>
       </main>
       <Guard name="report" quiet><Report /></Guard>

@@ -46,6 +46,7 @@ let lastDrawAt = 0;
 /** While lines draw in, moving traffic waits so nothing runs ahead of its route. */
 const reveal = { until: 0 };
 let introDone = false;
+const SHOW_CALLOUT = (globalThis as { __gzCallout?: boolean }).__gzCallout === true;
 export const IRAN_VIEW = { center: [53.6, 32.4] as [number, number], zoom: 4.6 };
 export const WORLD_VIEW = { center: [48, 27] as [number, number], zoom: 2.35 };
 const styleLoaded = (m: MLMap) => !!(m as unknown as { style?: { _loaded?: boolean } }).style?._loaded;
@@ -62,7 +63,8 @@ function framePad() {
   if (window.innerWidth < 768) return { top: 70, bottom: 260, left: 20, right: 20 };
   const st = useApp.getState();
   const wide = st.panel === "scenario" || st.panel === "issues";
-  return { top: 150, bottom: 140, left: 60 + (st.selection ? 410 : 0), right: 96 + (st.panel ? (wide ? 780 : 372) : 0) };
+  // The bottom sheet takes up to ~38% of the height when something is picked.
+  return { top: 150, bottom: st.selection ? Math.min(380, window.innerHeight * 0.38) + 100 : 120, left: 60, right: 60 + (st.panel ? (wide ? 780 : 372) : 0) };
 }
 const EMPTY = { type: "FeatureCollection", features: [] } as unknown as GeoJSON.GeoJSON;
 /** The Three.js views (earth, atlas) sit on top; underneath MapLibre keeps a globe so switching back is instant. */
@@ -412,7 +414,7 @@ export function MapStage({ variant = "main", res: resProp, onMap }: { variant?: 
     const map = mapRef.current;
     if (!map || !ready || variant !== "main") return;
     const pick = selection?.kind === "route" || selection?.kind === "sample" || selection?.kind === "domlink";
-    const on = pick || basemap === "command";
+    const on = (pick && theme === "dark") || basemap === "command";
     const textual = basemap === "oceanix" || basemap === "relief" || basemap === "command";
     if (textual && styleLoaded(map) && map.getLayer("gz-cmd")) {
       map.setPaintProperty("gz-cmd", "raster-opacity", on ? 1 : 0);
@@ -433,7 +435,8 @@ export function MapStage({ variant = "main", res: resProp, onMap }: { variant?: 
     let marker: maplibregl.Marker | null = null;
     let cleanupPlace = () => undefined as void;
     const st0 = useApp.getState().projection;
-    if (pick && st0 !== "earth" && st0 !== "atlas") {
+    // The bottom sheet now carries the numbers; the map keeps only the route itself.
+    if (pick && st0 !== "earth" && st0 !== "atlas" && SHOW_CALLOUT) {
       const info = calloutInfo(selection!, res);
       if (info) {
         const el = document.createElement("div");
@@ -489,7 +492,7 @@ export function MapStage({ variant = "main", res: resProp, onMap }: { variant?: 
     const tick = (now: number) => {
       raf = requestAnimationFrame(tick);
       const ep = useApp.getState();
-      if (variant === "main" && (ep.projection === "earth" || ep.projection === "atlas") && ep.page === "global" && !ep.drawing) return; // the Three.js globe is on top
+      if (variant === "main" && (ep.projection === "earth" || ep.projection === "atlas") && !ep.drawing) return; // the Three.js globe is on top
       const t = (now - start) / 1000;
       const b = builtRef.current;
       if (animate && b && !reduce) {

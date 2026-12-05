@@ -14,10 +14,10 @@ import nightUrl from "./assets/earth-night.jpg?url";
 import normalUrl from "./assets/earth-normal.jpg?url";
 import specUrl from "./assets/earth-spec.jpg?url";
 import starsUrl from "./assets/stars.jpg?url";
-import { gateways, routes, type DMode, type LngLat } from "../data/model";
+import { domLinks, gateways, hubs, routes, type DMode, type LngLat } from "../data/model";
 import { SAMPLE_FLOWS, sampleCoords } from "../data/samples";
 import { useApp } from "../state";
-import { buildGlobal } from "./features";
+import { buildDomestic, buildGlobal } from "./features";
 import { cssColor } from "./style";
 import { sunPosition } from "./daynight";
 
@@ -97,7 +97,7 @@ const WAVE_VERT = /* glsl */ `varying float vY; void main(){ vY = position.y; gl
 const WAVE_FRAG = /* glsl */ `uniform vec3 uColor; uniform float uFade; uniform float uMaxY; varying float vY; void main(){ float h = clamp(vY / uMaxY, 0.0, 1.0); gl_FragColor = vec4(uColor, (1.0 - h) * uFade); }`;
 const RING_FRAG = /* glsl */ `uniform vec3 uColor; uniform float uFade; varying vec2 vUv; void main(){ gl_FragColor = vec4(uColor, uFade); }`;
 
-interface Flow { id: string; sample: boolean; legs: { dm: DMode; pts: THREE.Vector3[] }[]; total: THREE.Vector3[]; colors: THREE.Color[]; kt: number; title: string; fault: boolean; ends: [LngLat, LngLat]; endNames: [string, string] }
+interface Flow { id: string; sample: boolean; dom?: boolean; legs: { dm: DMode; pts: THREE.Vector3[] }[]; total: THREE.Vector3[]; colors: THREE.Color[]; kt: number; title: string; fault: boolean; ends: [LngLat, LngLat]; endNames: [string, string] }
 
 /** Points along the sphere between two coordinates, lifted into a soft arc so legs read as 3D. */
 function liftLeg(coords: LngLat[], bowScale: number): THREE.Vector3[] {
@@ -150,7 +150,7 @@ export function EarthStage() {
     const dayT = tex(dayUrl), nightT = tex(nightUrl), normalT = tex(normalUrl, false), specT = tex(specUrl, false);
 
     // Stars (dark theme only)
-    const starsMat = new THREE.MeshBasicMaterial({ map: tex(starsUrl), side: THREE.BackSide, transparent: true, opacity: 0.85, depthWrite: false });
+    const starsMat = new THREE.MeshBasicMaterial({ map: tex(starsUrl), side: THREE.BackSide, transparent: true, opacity: 0.22, depthWrite: false });
     const stars = new THREE.Mesh(new THREE.SphereGeometry(300, 48, 48), starsMat);
     scene.add(stars);
 
@@ -180,6 +180,7 @@ export function EarthStage() {
     let labels: { el: HTMLDivElement; v: THREE.Vector3 }[] = [];
     let callout: { el: HTMLDivElement; v: THREE.Vector3 } | null = null;
     let flows: Flow[] = [];
+    let vehicle: { f: Flow; t: number; el?: HTMLDivElement } | null = null;
 
     const disposeGroup = (g: THREE.Group) => { g.traverse((o) => { const m = o as THREE.Mesh; m.geometry?.dispose(); const mt = m.material as THREE.Material | THREE.Material[] | undefined; (Array.isArray(mt) ? mt : mt ? [mt] : []).forEach((x) => x.dispose()); }); g.clear(); };
 
@@ -206,16 +207,20 @@ export function EarthStage() {
       zoomK = zk(); zoomBucket = Math.round(Math.log2(zoomK) * 3);
       const st = useApp.getState();
       const sel = st.selection;
-      const pick = sel?.kind === "route" || sel?.kind === "sample" ? sel.id : null;
+      const dom = st.page === "domestic";
+      const pick = sel?.kind === "route" || sel?.kind === "sample" || sel?.kind === "domlink" ? sel.id : null;
       disposeGroup(flowsG); disposeGroup(hitG); disposeGroup(ripG);
       comets = []; ripples = []; flows = [];
       labels.forEach((l) => l.el.remove()); labels = [];
-      callout?.el.remove(); callout = null;
-      const b = buildGlobal(st.res, null, st.modeFilter, null, st.focusC, st.layers.samples);
+      callout?.el.remove(); callout = null; const keepT = vehicle?.t ?? 0; vehicle = null;
+      // Domestic distribution keeps the same globe and camera; only the data changes.
+      const b = dom ? buildDomestic(st.res, null, st.modeFilter) : buildGlobal(st.res, null, st.modeFilter, null, st.focusC, st.layers.samples);
       const pal: Record<string, THREE.Color> = Object.fromEntries((["sea", "rail", "road", "reefer", "transit", "air"] as DMode[]).map((m) => [m, new THREE.Color(cssColor(`--${m}`).replace(/rgba?\(([^)]+)\)/, (_, x) => `rgb(${x.split(",").slice(0, 3).join(",")})`))]));
       const byRoute = new Map<string, typeof b.lines.features>();
+      const startOf = new Map<string, LngLat>();
       for (const f of b.lines.features) {
         const p = f.properties!;
+        if (p.leg === 0 && p.used) startOf.set(p.rid, f.geometry.coordinates[0] as LngLat);
         if (!st.layers.routes && !p.sample) continue;
         if (pick ? p.rid !== pick : !p.used && !p.sample) continue;
         const arr = byRoute.get(p.rid) ?? []; arr.push(f); byRoute.set(p.rid, arr);
@@ -227,13 +232,13 @@ export function EarthStage() {
         const total: THREE.Vector3[] = [], colors: THREE.Color[] = [];
         legs.forEach((l, i) => l.pts.forEach((v, k) => { if (i && !k) return; total.push(v); colors.push(pal[l.dm] ?? pal.sea); }));
         const first = fs[0].geometry.coordinates[0] as LngLat, lastF = fs[fs.length - 1].geometry.coordinates, last = lastF[lastF.length - 1] as LngLat;
-        const r = routes.find((x) => x.id === rid), s = SAMPLE_FLOWS.find((x) => x.id === rid);
-        flows.push({ id: rid, sample: !!p0.sample, legs, total, colors, kt: Number(p0.kt), fault: fs.some((f) => f.properties!.fault), title: s?.title ?? (r ? `${r.loadingFa} ← ${gateways[r.gateway].fa}` : rid), ends: [first, last], endNames: [fs[0].properties!.from, fs[fs.length - 1].properties!.to] });
+        const r = routes.find((x) => x.id === rid), s = SAMPLE_FLOWS.find((x) => x.id === rid), dl = dom ? domLinks.find((x) => x.id === rid) : undefined;
+        flows.push({ id: rid, sample: !!p0.sample, dom: !!dl, legs, total, colors, kt: Number(p0.kt), fault: fs.some((f) => f.properties!.fault), title: dl ? `${gateways[dl.gateway].fa} ← ${hubs[dl.hub].fa}` : s?.title ?? (r ? `${r.loadingFa} ← ${gateways[r.gateway].fa}` : rid), ends: [first, last], endNames: [fs[0].properties!.from, fs[fs.length - 1].properties!.to] });
       }
       const ends = new Map<string, { v: THREE.Vector3; c: THREE.Color; name: string }>();
       for (const f of flows) {
         const selected = pick === f.id;
-        const w = zoomK * (selected ? 0.0105 : f.sample ? 0.0042 : Math.min(0.009, 0.004 + Math.sqrt(Math.max(0, f.kt)) * 0.0007));
+        const w = zoomK * (dom ? 0.6 : 1) * (selected ? 0.0105 : f.sample ? 0.0042 : Math.min(0.009, 0.004 + Math.sqrt(Math.max(0, f.kt)) * 0.0007));
         for (const l of f.legs) {
           const curve = new THREE.CatmullRomCurve3(l.pts);
           const seg = Math.min(400, l.pts.length * 3);
@@ -242,7 +247,7 @@ export function EarthStage() {
           const glow = new THREE.Mesh(new THREE.TubeGeometry(curve, seg, w * 3.2, 8, false), new THREE.ShaderMaterial({ uniforms: { uColor: { value: f.fault ? new THREE.Color("#ff4d4d") : col }, uOpacity: { value: selected ? 0.28 : f.fault ? 0.3 : 0.12 } }, vertexShader: PLAIN_VERT, fragmentShader: TRACK_FRAG, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
           flowsG.add(glow, core);
           const hit = new THREE.Mesh(new THREE.TubeGeometry(curve, Math.min(120, seg), 0.03, 5, false), new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false, colorWrite: false }));
-          hit.userData = { rid: f.id, sample: f.sample, title: f.title };
+          hit.userData = { rid: f.id, sample: f.sample, dom: f.dom, title: f.title };
           hitG.add(hit);
         }
         // Comet along the whole route, legs in order.
@@ -274,20 +279,49 @@ export function EarthStage() {
           addLabel(ll2v(f.ends[0][0], f.ends[0][1]), `مبدأ · ${f.endNames[0]}`, "end");
           addLabel(ll2v(f.ends[1][0], f.ends[1][1]), `مقصد · ${f.endNames[1]}`, "end");
           f.legs.slice(1).forEach((l) => addLabel(l.pts[0], "", "hop"));
-          const mid = f.total[Math.floor(f.total.length / 2)];
-          const e = document.createElement("div");
-          e.className = "gz-callout gz-ecallout";
-          const r = routes.find((x) => x.id === f.id), smp = SAMPLE_FLOWS.find((x) => x.id === f.id);
-          const fa = (n: number, d = 0) => n.toLocaleString("fa-IR", { maximumFractionDigits: d });
-          const rows: [string, string][] = r ? [["حجم", `${fa(f.kt, 1)} هزار تن`], ["زمان", `${fa(r.eta, 1)} روز`], ["ریسک", fa(r.risk, 2)]] : [["حجم ماهانه", `${fa(smp?.kt ?? f.kt)} هزار تن`], ["بخش", fa(f.legs.length)]];
-          e.innerHTML = `<span class="ring"></span><span class="ring r2"></span><span class="dot"></span><svg class="lead" width="120" height="90"><path d="M2 88 L52 38 L118 38" fill="none"/></svg><div class="card"><div class="k">${f.id}</div><div class="t">${f.title}</div><div class="row">${rows.map(([a, b2]) => `<span><i>${a}</i><b>${b2}</b></span>`).join("")}</div></div>`;
-          layer.appendChild(e);
-          callout = { el: e, v: mid.clone() };
+          // Relations: thin arcs fan out from the picked flow's entry point to the start of every flow that shares
+          // its entry point or origin country, each with a dot and its own travelling pulse (airline-routes style).
+          const r = !dom ? routes.find((x) => x.id === f.id) : undefined;
+          if (r) {
+            const hub = ll2v(f.ends[1][0], f.ends[1][1], 1);
+            const rel = routes.filter((x) => x.id !== r.id && startOf.has(x.id) && (x.gateway === r.gateway || x.country === r.country)).slice(0, 24);
+            const fanCol = new THREE.Color(st.theme === "dark" ? "#9fc4ff" : "#4b3fb5");
+            const org = ll2v(f.ends[0][0], f.ends[0][1], 1), seen = new Set<string>();
+            rel.forEach((x, k) => {
+              // Same entry point: arc from that entry to the other flow's origin. Same origin country: arc from here to its entry point.
+              const sameGw = x.gateway === r.gateway;
+              const o: LngLat = sameGw ? startOf.get(x.id)! : gateways[x.gateway].ll;
+              const key = `${o[0].toFixed(1)},${o[1].toFixed(1)}`;
+              if (seen.has(key)) return; seen.add(key);
+              const from = sameGw ? hub : org;
+              if (ll2v(o[0], o[1], 1).angleTo(from) < 0.01) return;
+              const a0 = ll2v(o[0], o[1], 1), hubV = from;
+              const n = 64, ang = a0.angleTo(hubV), pts: THREE.Vector3[] = [];
+              for (let i = 0; i <= n; i++) { const t = i / n; pts.push(a0.clone().lerp(hubV, t).normalize().multiplyScalar(R * (1.003 + Math.sin(Math.PI * t) * Math.min(0.35, ang * 0.32)))); }
+              const curve = new THREE.CatmullRomCurve3(pts);
+              const line = new THREE.Mesh(new THREE.TubeGeometry(curve, 64, zoomK * 0.0016, 4, false), new THREE.ShaderMaterial({ uniforms: { uColor: { value: fanCol }, uOpacity: { value: 0.55 } }, vertexShader: PLAIN_VERT, fragmentShader: TRACK_FRAG, transparent: true, depthWrite: false }));
+              flowsG.add(line);
+              const dot = new THREE.Mesh(new THREE.SphereGeometry(zoomK * 0.008, 12, 12), new THREE.MeshBasicMaterial({ color: fanCol }));
+              dot.position.copy(pts[0]); flowsG.add(dot);
+              const hit = new THREE.Mesh(new THREE.TubeGeometry(curve, 32, 0.025, 5, false), new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false, colorWrite: false }));
+              hit.userData = { rid: x.id, sample: false, title: `مرتبط · ${x.loadingFa} ← ${gateways[x.gateway].fa}` };
+              hitG.add(hit);
+              const fp = new Float32Array((n + 1) * 3), fi = new Float32Array(n + 1), fc = new Float32Array((n + 1) * 3);
+              pts.forEach((v, i) => { fp.set([v.x, v.y, v.z], i * 3); fi[i] = i; fc.set([fanCol.r, fanCol.g, fanCol.b], i * 3); });
+              const g = new THREE.BufferGeometry();
+              g.setAttribute("position", new THREE.BufferAttribute(fp, 3)); g.setAttribute("aIndex", new THREE.BufferAttribute(fi, 1)); g.setAttribute("aColor", new THREE.BufferAttribute(fc, 3));
+              const mat = new THREE.ShaderMaterial({ uniforms: { uTime: { value: (k * 7) % n }, uLength: { value: 14 }, uSize: { value: 3 }, uTotal: { value: n + 1 }, uOpacity: { value: 0.9 }, uPx: { value: renderer.getPixelRatio() } }, vertexShader: FLY_VERT, fragmentShader: FLY_FRAG, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending });
+              flowsG.add(new THREE.Points(g, mat));
+              comets.push({ mat, total: n + 1, t: mat.uniforms.uTime.value as number, speed: 22, ends: hub, fire: () => undefined });
+            });
+          }
+          if (st.follow) vehicle = { f, t: keepT };
         }
       } else {
         const gws = new Set<string>();
-        for (const f of flows) if (!f.sample) { const r = routes.find((x) => x.id === f.id); if (r) gws.add(r.gateway); }
+        for (const f of flows) if (!f.sample) { const l = dom ? domLinks.find((x) => x.id === f.id) : undefined; const r = dom ? undefined : routes.find((x) => x.id === f.id); if (l) gws.add(l.gateway); else if (r) gws.add(r.gateway); }
         for (const gw of gws) { const g = gateways[gw]; addLabel(ll2v(g.ll[0], g.ll[1]), g.fa, "gw"); }
+        if (dom) for (const f of flows) { const l = domLinks.find((x) => x.id === f.id); if (l && !gws.has(`h:${l.hub}`)) { gws.add(`h:${l.hub}`); addLabel(ll2v(hubs[l.hub].ll[0], hubs[l.hub].ll[1]), hubs[l.hub].fa, "gw"); } }
       }
       needs = true;
     };
@@ -324,7 +358,7 @@ export function EarthStage() {
       const st = useApp.getState();
       if (st.panel && window.innerWidth >= 768) st.set({ panel: null });
       const { h } = pickAt(e.clientX, e.clientY);
-      if (h) { const u = h.object.userData as { rid: string; sample: boolean }; st.select(u.sample ? { kind: "sample", id: u.rid } : { kind: "route", id: u.rid }); }
+      if (h) { const u = h.object.userData as { rid: string; sample: boolean; dom?: boolean }; st.select(u.dom ? { kind: "domlink", id: u.rid } : u.sample ? { kind: "sample", id: u.rid } : { kind: "route", id: u.rid }); }
       else if (st.selection) st.select(null);
     };
     let lastMove = 0;
@@ -351,17 +385,18 @@ export function EarthStage() {
       const st = useApp.getState();
       const dark = st.theme === "dark";
       const isAtlas = st.projection === "atlas";
-      const focus = st.selection?.kind === "route" || st.selection?.kind === "sample";
+      const focus = st.selection?.kind === "route" || st.selection?.kind === "sample" || st.selection?.kind === "domlink";
       earth.material = isAtlas ? atlasMat : realMat;
       amb.visible = key.visible = isAtlas;
       key.position.copy(camera.position).normalize().multiplyScalar(10).add(new THREE.Vector3(2, 3, 0));
       realMat.uniforms.ambient.value = dark ? 0.06 : 0.16;
       realMat.uniforms.nightBoost.value = dark ? 2.4 : 1.6;
-      realMat.uniforms.focus.value = focus ? 1 : 0;
-      atlasMat.color.set(focus ? 0x9fb0c8 : 0xffffff);
-      stars.visible = dark || focus;
-      atmoMat.uniforms.k.value = dark || focus ? 0.8 : 0.55;
-      el.dataset.look = dark || focus ? "space" : "light";
+      // A pick dims the globe so the route reads; light theme stays light so the panels stay readable.
+      realMat.uniforms.focus.value = focus ? (dark ? 1 : 0.45) : 0;
+      atlasMat.color.set(focus ? (dark ? 0x9fb0c8 : 0xd6dde8) : 0xffffff);
+      stars.visible = dark;
+      atmoMat.uniforms.k.value = dark ? 0.8 : 0.55;
+      el.dataset.look = dark ? "space" : "light";
       needs = true;
     };
     api.current = { setData: () => { setData(); applyLook(); }, fly };
@@ -399,6 +434,24 @@ export function EarthStage() {
           r.wall.scale.set(s, 1, s); r.ring.scale.set(s, 1, s);
           r.wm.uniforms.uFade.value = (1 - p) * 0.9; r.rm.uniforms.uFade.value = (1 - p) * 0.8;
         }
+        needs = true;
+      }
+      // Follow the shipment: a marker rides the route leg by leg and the camera keeps it in view.
+      if (vehicle && !reduce) {
+        const f = vehicle.f, n = f.total.length;
+        vehicle.t = Math.min(n - 1, vehicle.t + dt * Math.max(8, n / 14));
+        const i = Math.floor(vehicle.t), v = f.total[i].clone().lerp(f.total[Math.min(n - 1, i + 1)], vehicle.t - i);
+        if (!vehicle.el) {
+          const e = document.createElement("div"); e.className = "gz-elabel veh"; labelsRef.current!.appendChild(e); vehicle.el = e;
+          labels.push({ el: e, v });
+        }
+        const lab = labels.find((l) => l.el === vehicle!.el)!; lab.v = v;
+        let acc = 0, leg = 0; for (let k = 0; k < f.legs.length; k++) { acc += f.legs[k].pts.length - (k ? 1 : 0); if (i < acc) { leg = k; break; } leg = k; }
+        vehicle.el.dataset.mode = f.legs[leg].dm;
+        vehicle.el.style.setProperty("--c", `#${f.colors[i].getHexString()}`);
+        if (st.followHop !== leg) st.set({ followHop: leg });
+        if (!controls.autoRotate && !flight && !down) { const d = camera.position.length(); camera.position.lerp(v.clone().normalize().multiplyScalar(Math.min(d, 3.6)), 0.04); camera.lookAt(0, 0, 0); }
+        if (vehicle.t >= n - 1) { vehicle.t = 0; if (st.followHop !== f.legs.length) st.set({ followHop: f.legs.length }); }
         needs = true;
       }
       if (!needs && !controls.autoRotate) return;
@@ -442,19 +495,27 @@ export function EarthStage() {
   }, []);
 
   // Rebuild flows on data, selection and filters; fly to a picked flow.
-  useEffect(() => { api.current?.setData(); }, [res, selection, modeFilter, layers, focusC, theme, projection, animate]);
+  const page = useApp((s) => s.page), follow = useApp((s) => s.follow);
+  useEffect(() => { api.current?.setData(); }, [res, selection, modeFilter, layers, focusC, theme, projection, animate, page, follow]);
+  // Domestic distribution: same globe, camera eases over Iran; the global corridor returns to the wider view.
+  const firstPage = useRef(true);
+  useEffect(() => { if (firstPage.current) { firstPage.current = false; return; } if (page === "domestic") api.current?.fly(54, 32.5, 3.3); else api.current?.fly(52, 30, 6.2); }, [page]);
   useEffect(() => {
     if (!api.current || !selection) return;
     let coords: LngLat[] = [];
     if (selection.kind === "route") coords = routes.find((x) => x.id === selection.id)?.coords ?? [];
     if (selection.kind === "sample") coords = SAMPLE_FLOWS.find((x) => x.id === selection.id)?.legs.flatMap((l) => sampleCoords(l)) ?? [];
     if (selection.kind === "gateway") coords = [gateways[selection.id].ll];
+    if (selection.kind === "domlink") coords = domLinks.find((x) => x.id === selection.id)?.legs.flatMap((l) => l.coords) ?? [];
+    if (selection.kind === "hub") coords = [hubs[selection.id].ll];
     if (!coords.length) return;
     const c = new THREE.Vector3();
     coords.forEach(([x, y]) => c.add(ll2v(x, y, 1)));
     const spread = Math.max(...coords.map(([x, y]) => ll2v(x, y, 1).angleTo(c.clone().normalize())));
     const [lng, lat] = v2ll(c);
-    api.current.fly(lng, lat, Math.min(9, Math.max(3.2, 2.9 + spread * 4.2)));
+    // Aim a little south of the route so it sits in the upper half, clear of the bottom sheet.
+    const sp = spread / DEG;
+    api.current.fly(lng, lat - Math.max(9, Math.min(22, sp * 1.1)), Math.min(9, Math.max(3.9, 3.3 + spread * 4.6)));
   }, [selection]);
 
   return (

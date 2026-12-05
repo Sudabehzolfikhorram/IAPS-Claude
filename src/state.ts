@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import type { Feature, Polygon } from "geojson";
-import type { DMode } from "./data/model";
+import { commodityList, type DMode } from "./data/model";
 import { monthPeriod, type Period } from "./engine/calendar";
 import { defaultPlan, describeChanges, runPlan, type PlanInput, type PlanResult, type Totals } from "./engine/plan";
 
@@ -44,6 +44,7 @@ interface State {
   drawing: null | "polygon" | "rectangle" | "circle";
   panel: PanelId | null;
   assistant: boolean;
+  full: boolean; // full-screen view of the picked flow
   focusC: string | null; // one commodity in focus when several are selected
   plan: PlanInput;
   res: PlanResult;
@@ -66,7 +67,8 @@ interface State {
 }
 
 const initialTheme: Theme = (localStorage.getItem("gz-theme") as Theme) || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
-const plan0 = defaultPlan(monthPeriod(4), ["BARLEY"]);
+// Every commodity is in view at first; the user narrows the set from the top bar.
+const plan0 = defaultPlan(monthPeriod(4), commodityList.map((c) => c.code));
 const res0 = runPlan(plan0);
 
 function loadSaved(): Saved[] {
@@ -99,6 +101,7 @@ export const useApp = create<State>((set, get) => ({
   drawing: null,
   panel: null,
   assistant: false,
+  full: false,
   focusC: null,
   plan: plan0,
   res: res0,
@@ -123,7 +126,7 @@ export const useApp = create<State>((set, get) => ({
   select: (s) => {
     const cur = get().selection;
     if (JSON.stringify(cur) === JSON.stringify(s)) return;
-    set({ selection: s, history: cur ? [...get().history.slice(-19), cur] : get().history, follow: false, followHop: 0 });
+    set({ selection: s, history: cur ? [...get().history.slice(-19), cur] : get().history, follow: false, followHop: 0, ...(s ? {} : { full: false }) });
   },
   back: () => {
     const h = [...get().history];
