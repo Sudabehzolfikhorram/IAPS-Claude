@@ -186,7 +186,7 @@ input[type="range"] { accent-color: var(--brand); }
 }
 
 /* ── Layout v2: top bar + status · icon rail with one panel · assistant · map controls ── */
-:root { --rail-w: 0px; --panel-w: 360px; --gut: 12px; --top-h: 132px; --hud-h: 80px; }
+:root { --rail-w: 0px; --panel-w: 360px; --gut: 12px; --top-h: 84px; --hud-h: 80px; }
 .gz-rail { position: absolute; inset-inline-start: var(--gut); top: var(--top-h); z-index: 20; display: flex; flex-direction: column; gap: 4px; padding: 6px; width: var(--rail-w); }
 .gz-rail .rail-btn { position: relative; width: 48px; height: 48px; border-radius: 14px; display: grid; place-items: center; color: var(--ink-2); transition: background-color .15s, color .15s; }
 .gz-rail .rail-btn:hover { background: var(--control-hover); color: var(--ink); }
@@ -348,3 +348,7 @@ input[type="range"] { accent-color: var(--brand); }
 .gz-mini { position: relative; overflow: hidden; border-radius: 18px; background-color: #0b1526; background-repeat: no-repeat; }
 .gz-mini svg { position: absolute; inset: 0; }
 @media (max-width: 900px) { .gz-full { grid-template-columns: 1fr; overflow-y: auto; } }
+
+.more-row { animation: more-in .28s cubic-bezier(.2,.8,.2,1); }
+.more-row .gz-filters { width: 100%; justify-content: flex-start; gap: 6px; flex-wrap: wrap; row-gap: 4px; }
+@keyframes more-in { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: none; } }

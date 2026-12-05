@@ -7,7 +7,7 @@ import { useApp } from "../state";
 import { commColor } from "../map/colors";
 import { PanelTabs } from "./Rail";
 import { Dock } from "./Dock";
-import { MagicStar } from "iconsax-reactjs";
+import { MagicStar, Setting4 } from "iconsax-reactjs";
 
 export function Mark({ size = 28 }: { size?: number }) {
   return (
@@ -151,12 +151,13 @@ function PeriodPicker() {
 
 export function TopBar() {
   const page = useApp((s) => s.page), theme = useApp((s) => s.theme), set = useApp((s) => s.set), assistant = useApp((s) => s.assistant);
+  const [more, setMore] = useState(false);
   useEffect(() => {
     document.documentElement.classList.toggle("dark", theme === "dark");
     localStorage.setItem("gz-theme", theme);
   }, [theme]);
   return (
-    <header className="gz-top island no-print pointer-events-auto absolute inset-x-0 top-3 z-30 mx-auto flex w-fit max-w-[calc(100vw-16px)] flex-col px-2.5" style={{ ["--radius" as string]: "26px" }}>
+    <header className="gz-top island no-print pointer-events-auto absolute inset-x-0 top-3 z-30 flex flex-col px-3" style={{ ["--radius" as string]: "22px", insetInline: 12 }}>
       <div className="flex h-14 items-center gap-1.5">
       <div className="flex items-center gap-2.5 ps-1 pe-2">
         <Mark />
@@ -175,12 +176,14 @@ export function TopBar() {
       <span className="h-6 w-px bg-line-strong" />
       <CommodityPicker />
       <PeriodPicker />
+      <span className="flex-1" />
+      <button className="btn h-9! gap-1.5 border border-line font-semibold text-ink" aria-expanded={more} onClick={() => setMore(!more)}><Setting4 size={16} color="currentColor" />{more ? "بستن فیلترها" : "فیلترها و نما"}<ArrowDown2 size={13} color="currentColor" className={more ? "rotate-180 transition-transform" : "transition-transform"} /></button>
       <button className="icon-btn ms-1" aria-pressed={assistant} aria-label="دستیار سناریو" title="دستیار سناریو" onClick={() => set({ assistant: !assistant })}><MagicStar size={18} color="currentColor" variant={assistant ? "Bold" : "Linear"} /></button>
       <button className="icon-btn" aria-label={theme === "dark" ? "حالت روشن" : "حالت تیره"} onClick={() => set({ theme: theme === "dark" ? "light" : "dark" })}>
         {theme === "dark" ? <Sun1 size={18} color="currentColor" /> : <Moon size={18} color="currentColor" />}
       </button>
       </div>
-      <div className="flex h-12 items-center justify-center border-t border-line"><Dock /></div>
+      {more && <div className="more-row flex min-h-12 items-center border-t border-line py-1.5"><Dock /></div>}
     </header>
   );
 }
