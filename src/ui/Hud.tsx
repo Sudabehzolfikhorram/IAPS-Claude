@@ -26,13 +26,14 @@ export function Hud() {
   const dom = page === "domestic";
   const short = dom ? res.dom.shortfall : t.shortfall;
   const pct = dom ? (res.dom.hubs.reduce((a, h) => a + h.received, 0) / Math.max(1e-6, res.dom.hubs.reduce((a, h) => a + h.demand, 0))) : t.coverage;
-  const head = short < 0.05 ? (dom ? "همه‌ی استان‌ها تأمین می‌شوند" : "نیاز کامل تأمین می‌شود") : dom ? `${fa(short, 1)} هزار تن به استان‌ها نمی‌رسد` : `${fa(short, 1)} هزار تن کمبود`;
+  // Plain words: how much of the planned need this scenario delivers, and what is missing.
+  const head = short < 0.05 ? (dom ? "همه‌ی نیاز استان‌ها می‌رسد" : `${fa(Math.min(1, pct) * 100)}٪ نیاز وارداتی تأمین می‌شود`) : dom ? `${fa(short, 1)} هزار تن به استان‌ها نمی‌رسد` : `${fa(short, 1)} هزار تن از نیاز تأمین نمی‌شود`;
   return (
     <section className="gz-hud island no-print pointer-events-auto flex items-center gap-1 overflow-x-auto px-2 py-1.5 rise" style={{ ["--radius" as string]: "20px", scrollbarWidth: "none" }} aria-label="وضعیت سناریو">
       <Ring pct={Math.min(1, pct)} size={46} />
       <div className="min-w-[150px] px-2 leading-tight">
         <div className="text-[14.5px] font-extrabold" style={{ color: short >= 0.05 ? "var(--bad)" : undefined }}>{head}</div>
-        <div className="mt-0.5 text-[11px] text-ink-3">{plan.commodities.map((c) => commodityFa[c]).join("، ")} · {fa(t.routes)} مسیر فعال</div>
+        <div className="mt-0.5 max-w-[380px] truncate text-[11px] text-ink-3" title={plan.commodities.map((c) => commodityFa[c]).join("، ")}>وضعیت تأمین {plan.commodities.length === 11 ? "همه‌ی ۱۱ کالا" : plan.commodities.map((c) => commodityFa[c]).join("، ")} · {fa(t.routes)} مسیر فعال</div>
       </div>
       <span className="h-9 w-px bg-line" />
       {t.allocated > 0 ? (
@@ -46,7 +47,7 @@ export function Hud() {
       <span className="h-9 w-px bg-line" />
       <button className={`btn h-9! gap-1.5 ${nBad ? "pulse-bad" : ""}`} aria-pressed={panel === "issues"} onClick={() => set({ panel: panel === "issues" ? null : "issues" })}
         style={nBad && panel !== "issues" ? { background: "var(--bad)", color: "white" } : undefined}>
-        <Danger size={16} color="currentColor" variant="Bold" />{nBad + nWarn ? `${fa(nBad + nWarn)} اختلال · راهکار` : "بدون اختلال"}
+        <Danger size={16} color="currentColor" variant="Bold" />{nBad + nWarn ? `${fa(nBad + nWarn)} اختلال · دیدن راهکار` : "بدون اختلال"}
       </button>
       <button className="btn h-9! gap-1.5" onClick={() => set({ panel: "saved" })} title="سناریوی اصلی">
         {isMain ? <><Star1 size={15} color="var(--warn)" variant="Bold" /><span className="max-w-[120px] truncate">{main!.name}</span></> : <><Category2 size={15} color="currentColor" /><span>{main ? "سناریوی آزمایشی" : "ذخیره نشده"}</span></>}

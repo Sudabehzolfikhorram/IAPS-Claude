@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { createContext, useContext, useState } from "react";
 import { ArrowDown2, ArrowLeft, Danger, InfoCircle, Location, TickCircle, Warning2 } from "iconsax-reactjs";
 import type { Issue } from "../engine/plan";
 import { fa } from "../engine/scenario";
@@ -10,11 +10,21 @@ export function ToneIcon({ tone, size = 18 }: { tone: string; size?: number }) {
   return <I size={size} color={toneColor(tone)} variant="Bold" className="shrink-0" />;
 }
 
+/** When sections sit inside an Accordion, only one is open at a time. */
+const AccordionCtx = createContext<[string | null, (k: string | null) => void] | null>(null);
+export function Accordion({ first, children }: { first: string; children: React.ReactNode }) {
+  const st = useState<string | null>(first);
+  return <AccordionCtx.Provider value={st}>{children}</AccordionCtx.Provider>;
+}
+
 export function Section({ title, icon, children, open: o = true, hint, badge }: { title: string; icon?: React.ReactNode; children: React.ReactNode; open?: boolean; hint?: string; badge?: React.ReactNode }) {
-  const [open, setOpen] = useState(o);
+  const [own, setOwn] = useState(o);
+  const acc = useContext(AccordionCtx);
+  const open = acc ? acc[0] === title : own;
+  const toggle = () => (acc ? acc[1](open ? null : title) : setOwn(!own));
   return (
-    <section className="border-t border-line pt-3 first:border-0 first:pt-0">
-      <button className="flex w-full items-center gap-2 text-start" aria-expanded={open} onClick={() => setOpen(!open)}>
+    <section className="acc border-t border-line pt-3 first:border-0 first:pt-0" data-open={open}>
+      <button className="flex w-full items-center gap-2 rounded-xl py-1 text-start" aria-expanded={open} onClick={toggle}>
         {icon && <span className="text-brand">{icon}</span>}
         <span className="text-[13px] font-bold">{title}</span>
         {badge}
@@ -22,7 +32,7 @@ export function Section({ title, icon, children, open: o = true, hint, badge }: 
         {hint && <span className="text-[11px] text-ink-3">{hint}</span>}
         <ArrowDown2 size={14} color="currentColor" className={`text-ink-3 transition-transform ${open ? "" : "rotate-90"}`} />
       </button>
-      {open && <div className="mt-3 space-y-3">{children}</div>}
+      {open && <div className="mt-3 space-y-3 rise">{children}</div>}
     </section>
   );
 }

@@ -1,9 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { CloseCircle, Save2, Slider as SliderIcon } from "iconsax-reactjs";
-import type { Map as MLMap } from "maplibre-gl";
 import { fa } from "../engine/scenario";
 import type { Totals } from "../engine/plan";
-import { MapStage } from "../map/MapStage";
+import { commodityFa, gateways, routes } from "../data/model";
 import { useApp } from "../state";
 
 /** Commits edits once the editor closes (or after a pause elsewhere), so the summary compares settled states. */
@@ -66,49 +65,40 @@ export function ChangeToast() {
   );
 }
 
-/** Swipe compare: the other scenario on the right, yours underneath on the left; it slides in on open. */
+/** Compare without a second map: one light modal with the KPIs side by side and the routes whose load changed. */
 export function CompareOverlay() {
-  const compare = useApp((s) => s.compare)!, set = useApp((s) => s.set);
-  const [x, setX] = useState(1);
-  const dragging = useRef(false);
-  const base = useRef<MLMap | null>(null);
-  useEffect(() => { const t = setTimeout(() => setX(0.5), 60); return () => clearTimeout(t); }, []);
-  useEffect(() => {
-    const g = window as unknown as { __gzMap?: Record<string, MLMap> };
-    const main = g.__gzMap?.main;
-    if (!main) return;
-    const sync = () => { const b = base.current; if (b) b.jumpTo({ center: main.getCenter(), zoom: main.getZoom(), bearing: main.getBearing(), pitch: main.getPitch(), padding: main.getPadding() }); };
-    main.on("move", sync);
-    const t = setInterval(sync, 400);
-    return () => { main.off("move", sync); clearInterval(t); };
-  }, []);
-  useEffect(() => {
-    const move = (e: PointerEvent) => { if (dragging.current) setX(Math.min(0.95, Math.max(0.05, e.clientX / window.innerWidth))); };
-    const up = () => (dragging.current = false);
-    addEventListener("pointermove", move); addEventListener("pointerup", up);
-    return () => { removeEventListener("pointermove", move); removeEventListener("pointerup", up); };
-  }, []);
-  const t = compare.res.totals, cur = useApp.getState().res.totals;
+  const compare = useApp((s) => s.compare)!, set = useApp((s) => s.set), res = useApp((s) => s.res), select = useApp((s) => s.select);
+  const t = compare.res.totals, cur = res.totals;
+  const kt = (r: typeof res) => { const m = new Map<string, number>(); for (const c of Object.keys(r.per)) for (const a of r.per[c].result.allocations) m.set(a.id, (m.get(a.id) ?? 0) + a.kt); return m; };
+  const a = kt(compare.res), b = kt(res);
+  const diff = [...new Set([...a.keys(), ...b.keys()])].map((id) => ({ id, was: a.get(id) ?? 0, now: b.get(id) ?? 0 })).filter((x) => Math.abs(x.now - x.was) > 0.3).sort((x, y) => Math.abs(y.now - y.was) - Math.abs(x.now - x.was)).slice(0, 8);
+  const rows: [string, number, number, string, number, "up" | "down"][] = [["تأمین", t.coverage * 100, cur.coverage * 100, "٪", 0, "up"], ["کمبود", t.shortfall, cur.shortfall, " هزار تن", 1, "down"], ["بهای تمام‌شده", t.avgLanded, cur.avgLanded, " $/t", 1, "down"], ["زمان تحویل", t.avgEta, cur.avgEta, " روز", 1, "down"], ["ریسک", t.avgRisk, cur.avgRisk, "", 2, "down"], ["هزینه‌ی کل", t.costMusd, cur.costMusd, " M$", 1, "down"]];
   return (
-    <>
-      <div className="pointer-events-none absolute inset-0 z-[1]" style={{ clipPath: `inset(0 0 0 ${x * 100}%)`, transition: dragging.current ? "none" : "clip-path .9s cubic-bezier(.16,1,.3,1)" }}>
-        <MapStage variant="baseline" res={compare.res} onMap={(m) => { base.current = m; m.on("load", () => { const g = (window as unknown as { __gzMap: Record<string, MLMap> }).__gzMap.main; m.jumpTo({ center: g.getCenter(), zoom: g.getZoom(), padding: g.getPadding() }); }); }} />
-      </div>
-      <div className="swipe-handle no-print" style={{ left: `${x * 100}%`, transition: dragging.current ? "none" : "left .9s cubic-bezier(.16,1,.3,1)" }}>
-        <button aria-label="جابه‌جایی مرز مقایسه" onPointerDown={() => (dragging.current = true)}
-          onKeyDown={(e) => { if (e.key === "ArrowLeft") setX((v) => Math.max(0.05, v - 0.03)); if (e.key === "ArrowRight") setX((v) => Math.min(0.95, v + 0.03)); }}
-          className="absolute top-1/2 -translate-x-1/2 -translate-y-1/2 cursor-ew-resize rounded-full bg-brand px-3 py-2 text-[11.5px] font-bold whitespace-nowrap text-brand-ink shadow-lg">‹ بکشید ›</button>
-        <div className="island absolute top-[140px] -translate-x-[calc(100%+12px)] whitespace-nowrap px-3 py-2 text-[12px]" style={{ ["--radius" as string]: "14px" }}>
-          <div className="font-bold">سناریوی فعلی</div><div className="num text-[11px] text-ink-3">{fa(cur.coverage * 100)}٪ · {fa(cur.avgLanded, 0)} $ · {fa(cur.avgEta, 1)} روز</div>
+    <div className="gz-modal-back no-print pointer-events-auto" onMouseDown={(e) => { if (e.target === e.currentTarget) set({ compare: null }); }}>
+      <section className="gz-modal island rise" style={{ height: "auto", maxHeight: "calc(100vh - 40px)", width: "min(760px, 100%)" }} role="dialog" aria-modal aria-label="مقایسه">
+        <header className="flex items-center gap-2 border-b border-line px-5 py-3">
+          <div className="flex-1"><div className="text-[11.5px] text-ink-3">مقایسه</div><h2 className="text-[17px] font-extrabold">سناریوی فعلی در برابر «{compare.label}»</h2></div>
+          <button className="btn h-9! border border-line" onClick={() => useApp.getState().compareWith("plan")}>با برنامه‌ی IAPS</button>
+          <button className="icon-btn" aria-label="بستن" onClick={() => set({ compare: null })}>✕</button>
+        </header>
+        <div className="overflow-y-auto p-5">
+          <table className="w-full text-[13px]">
+            <thead><tr className="text-[11.5px] text-ink-3"><th className="pb-2 text-start font-medium">شاخص</th><th className="pb-2 text-start font-medium">{compare.label}</th><th className="pb-2 text-start font-medium">سناریوی فعلی</th><th className="pb-2 text-start font-medium">تغییر</th></tr></thead>
+            <tbody>{rows.map(([k, x, y, u, d, better]) => { const dd = y - x, same = Math.abs(dd) < 10 ** -d / 2, good = better === "up" ? dd > 0 : dd < 0; return (
+              <tr key={k} className="border-t border-line"><td className="py-2 font-semibold">{k}</td><td className="num py-2">{fa(x, d)}{u}</td><td className="num py-2 font-bold">{fa(y, d)}{u}</td><td className="num py-2 font-bold" style={{ color: same ? "var(--ink-3)" : good ? "var(--ok)" : "var(--bad)" }}>{same ? "بدون تغییر" : `${dd > 0 ? "+" : "−"}${fa(Math.abs(dd), d)}`}</td></tr>
+            ); })}</tbody>
+          </table>
+          <h3 className="mt-5 mb-2 text-[12.5px] font-bold text-ink-3">مسیرهایی که بارشان عوض شد</h3>
+          {!diff.length && <p className="text-[12.5px] text-ink-3">تخصیص مسیرها تغییری نکرده است.</p>}
+          <ul className="space-y-1">{diff.map((x) => { const r = routes.find((y) => y.id === x.id); return r && (
+            <li key={x.id}><button className="flex w-full items-center gap-2 rounded-xl px-2 py-1.5 text-start text-[12.5px] hover:bg-control-hover" onClick={() => { set({ compare: null }); select({ kind: "route", id: x.id }); }}>
+              <span className="min-w-0 flex-1 truncate font-semibold">{r.loadingFa} ← {gateways[r.gateway].fa} <span className="text-[11px] font-normal text-ink-3">· {commodityFa[r.commodity]}</span></span>
+              <span className="num text-[11.5px] text-ink-3">{fa(x.was, 1)} ← {fa(x.now, 1)}</span>
+              <span className="num w-16 text-end text-[11.5px] font-bold" style={{ color: x.now > x.was ? "var(--ok)" : "var(--bad)" }}>{x.now > x.was ? "+" : "−"}{fa(Math.abs(x.now - x.was), 1)}</span>
+            </button></li>
+          ); })}</ul>
         </div>
-        <div className="island absolute top-[140px] translate-x-3 whitespace-nowrap px-3 py-2 text-[12px]" style={{ ["--radius" as string]: "14px" }}>
-          <div className="font-bold">{compare.label}</div><div className="num text-[11px] text-ink-3">{fa(t.coverage * 100)}٪ · {fa(t.avgLanded, 0)} $ · {fa(t.avgEta, 1)} روز</div>
-        </div>
-      </div>
-      <div className="no-print absolute inset-x-0 bottom-[76px] z-20 mx-auto flex w-fit gap-1.5">
-        <button className="btn btn-primary" onClick={() => set({ compare: null })}>پایان مقایسه</button>
-        <button className="btn island" onClick={() => useApp.getState().compareWith("plan")}>مقایسه با برنامه‌ی IAPS</button>
-      </div>
-    </>
+      </section>
+    </div>
   );
 }

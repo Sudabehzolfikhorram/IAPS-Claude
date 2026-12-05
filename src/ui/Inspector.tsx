@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { runPlan } from "../engine/plan";
 import { ArrowRight, CloseCircle, Edit2, Location, MagicStar, Maximize4, Pause, Play, Routing2, Trash } from "iconsax-reactjs";
 import { commodityFa, countryFa, domLinks, gateways, hubs, legMode, loadingCountryIso, modeFa, networkCountries, routes, statusFa, type DMode } from "../data/model";
 import { SAMPLE_FLOWS } from "../data/samples";
@@ -130,42 +131,112 @@ function RouteCard({ id }: { id: string }) {
         <div className="kpi"><span className="k">زمان تحویل</span><span className="v num">{fa(c.eta, 1)}<small> روز</small></span><span className="s num">{fa(Math.round(kmTot))} کیلومتر</span></div>
         <div className="kpi" data-tone={c.risk >= 0.5 ? "bad" : c.risk >= 0.35 ? "warn" : "ok"}><span className="k">ریسک</span><span className="v num">{fa(c.risk, 2)}</span><span className="s"><span className="riskbar"><i style={{ width: `${Math.min(100, c.risk * 100)}%` }} /></span></span></div>
       </div>
-      {/* 2. Where it goes, end to end, across the full width */}
-      <Group title="مسیر از مبدأ تا مقصد">
-        <Journey legs={r.legs.map((l) => ({ from: l.from, to: l.to, mode: legMode(l), km: l.km }))} />
-      </Group>
-      {/* 3. What to do about it */}
-      <div className="sheet-grid">
-        <Group title={issues.length || c.excluded ? "هشدارها و راهکار" : "هشدارها"}>
+      {/* 2. The path in one line; the full stop-by-stop view opens on demand */}
+      <PathLine legs={r.legs.map((l) => ({ from: l.from, to: l.to, mode: legMode(l), km: l.km }))} />
+      {/* 3. What could happen, what to do about it, and what it touches */}
+      <div className="sheet-cols">
+        <WhatIf id={id} />
+        <Group title={issues.length || c.excluded ? `اختلال و راهکار · ${fa(issues.length + (c.excluded ? 1 : 0))}` : "اختلال‌ها"}>
           {c.excluded && <p className="mb-2 rounded-xl bg-[color-mix(in_oklch,var(--bad)_8%,transparent)] px-3 py-2 text-[12px] text-bad">کنار رفته: {c.excluded}</p>}
           {issues.map((i) => <div key={i.id} className="mb-2"><IssueCard issue={i} /></div>)}
-          {!issues.length && !c.excluded && <p className="flex items-center gap-2 text-[12.5px] text-ink-2"><span className="size-2 rounded-full bg-[var(--ok)]" />این مسیر هشدار یا اختلالی ندارد.</p>}
-        </Group>
-        <Related id={id} />
-        <Group title="ویرایش و آزمودن">
-          <p className="text-[12px] leading-6 text-ink-2">ظرفیت، کرایه، تأخیر یا ریسک این مسیر را تغییر دهید تا اثرش را روی کل سناریو ببینید.</p>
-          <button className="btn mt-2 h-8! border border-line text-[12px]! text-brand!" aria-expanded={edit} onClick={() => setEdit(!edit)}><Edit2 size={14} color="currentColor" />{edit ? "بستن ویرایش" : "ویرایش فرض‌های این مسیر"}{plan.overrides[id] ? " · تغییر داده شده" : ""}</button>
+          {!issues.length && !c.excluded && <p className="flex items-center gap-2 text-[12.5px] text-ink-2"><span className="size-2 rounded-full bg-[var(--ok)]" />این مسیر اختلالی ندارد.</p>}
+          <button className="btn mt-1 h-8! border border-line text-[12px]!" aria-expanded={edit} onClick={() => setEdit(!edit)}><Edit2 size={14} color="currentColor" />{edit ? "بستن تنظیم دستی" : "تنظیم دستی فرض‌ها"}{plan.overrides[id] ? " · تغییر داده شده" : ""}</button>
           {edit && <div className="mt-2 rounded-2xl border border-line p-3 rise">
-            <div className="flex items-center justify-between"><h4 className="text-[13px] font-bold">فرض‌های این مسیر</h4>
-              <label className="flex items-center gap-2 text-[12px]"><input type="checkbox" className="size-4 accent-[var(--brand)]" checked={!!o.disabled} onChange={(e) => setO({ disabled: e.target.checked })} />بستن مسیر</label>
-            </div>
+            <label className="flex items-center gap-2 text-[12px]"><input type="checkbox" className="size-4 accent-[var(--brand)]" checked={!!o.disabled} onChange={(e) => setO({ disabled: e.target.checked })} />بستن مسیر</label>
             <div className="mt-2 grid grid-cols-1 gap-y-2">
               <Slider label="ظرفیت ماهانه" unit="هزار تن" min={0} max={Math.max(60, capDefault * 2)} step={1} value={o.capacityKt ?? capDefault} onChange={(v) => setO({ capacityKt: v })} />
               <Slider label="تغییر کرایه" unit="٪" min={-30} max={60} step={5} value={o.freightPct ?? 0} onChange={(v) => setO({ freightPct: v })} signed />
               <Slider label="تأخیر" unit="روز" min={-5} max={20} step={1} value={o.etaAdd ?? 0} onChange={(v) => setO({ etaAdd: v })} signed />
               <Slider label="تغییر ریسک" unit="" min={-0.2} max={0.4} step={0.01} value={o.riskAdd ?? 0} onChange={(v) => setO({ riskAdd: v })} d={2} signed />
             </div>
-            <p className="mt-2 text-[11px] text-ink-3"><span className="lock lock-on">قفل</span> بهای خرید {fa(r.purchase, 1)} دلار و مسافت {fa(Math.round(r.km))} کیلومتر از IAPS می‌آیند و ثابت‌اند.</p>
             {plan.overrides[id] && <button className="btn mt-2 h-7! text-[11.5px]!" onClick={() => { const { [id]: _, ...rest } = plan.overrides; void _; setPlan({ overrides: rest }); }}><Trash size={13} color="currentColor" />برگرداندن به داده‌ی برنامه</button>}
           </div>}
         </Group>
+        <Related id={id} />
       </div>
     </div>
   );
 }
 
+/** One-line path with a toggle to the full stop-by-stop line. */
+function PathLine({ legs }: { legs: { from: string; to: string; mode: DMode; km: number }[] }) {
+  const [open, setOpen] = useState(false);
+  const follow = useApp((s) => s.follow), set = useApp((s) => s.set);
+  return (
+    <div className="pathline">
+      <div className="flex items-center gap-2">
+        <span className="shrink-0 text-[11.5px] font-bold text-ink-3">مسیر</span>
+        <ol className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto" style={{ scrollbarWidth: "none" }}>
+          {legs.map((l, i) => (
+            <li key={i} className="flex shrink-0 items-center gap-1 text-[12px] font-semibold">
+              <span>{l.from}</span>
+              <span className="h-1 w-6 rounded-full" style={{ background: `var(--${l.mode})` }} title={modeFa[l.mode]} />
+            </li>
+          ))}
+          <li className="shrink-0 text-[12px] font-extrabold">{legs[legs.length - 1].to}</li>
+        </ol>
+        <button className="btn btn-primary h-8! shrink-0 text-[12px]!" aria-pressed={follow} onClick={() => set({ follow: !follow, followHop: 0 })}>{follow ? <Pause size={14} color="currentColor" /> : <Play size={14} color="currentColor" />}{follow ? "توقف" : "دنبال کردن محموله"}</button>
+        <button className="btn h-8! shrink-0 border border-line text-[12px]!" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? "بستن" : "ایستگاه به ایستگاه"}</button>
+      </div>
+      {open && <div className="mt-3 rise"><Journey legs={legs} bare /></div>}
+    </div>
+  );
+}
+
+const WHATIF: { key: string; label: string; o: Record<string, number | boolean> }[] = [
+  { key: "delay", label: "۷ روز تأخیر", o: { etaAdd: 7 } },
+  { key: "fare", label: "کرایه ۲۰٪ گران‌تر", o: { freightPct: 20 } },
+  { key: "risk", label: "ریسک بالاتر", o: { riskAdd: 0.2 } },
+  { key: "close", label: "بسته شدن مسیر", o: { disabled: true } },
+];
+
+/** "If this happens": rerun the whole scenario with one assumption changed on this route, show the KPI shift and where the cargo goes. */
+function WhatIf({ id }: { id: string }) {
+  const plan = useApp((s) => s.plan), res = useApp((s) => s.res), setPlan = useApp((s) => s.setPlan), select = useApp((s) => s.select);
+  const [k, setK] = useState<string | null>(null);
+  const out = useMemo(() => {
+    if (!k) return null;
+    const w = WHATIF.find((x) => x.key === k)!;
+    const r2 = runPlan({ ...plan, overrides: { ...plan.overrides, [id]: { ...(plan.overrides[id] ?? {}), ...w.o } } }, { alternatives: false });
+    const was = new Map<string, number>(), now = new Map<string, number>();
+    for (const c of Object.keys(res.per)) for (const a of res.per[c].result.allocations) was.set(a.id, a.kt);
+    for (const c of Object.keys(r2.per)) for (const a of r2.per[c].result.allocations) now.set(a.id, a.kt);
+    const gain = [...now].map(([rid, kt]) => ({ rid, d: kt - (was.get(rid) ?? 0) })).filter((x) => x.rid !== id && x.d > 0.3).sort((a, b) => b.d - a.d).slice(0, 3);
+    return { w, t: r2.totals, gain, own: (now.get(id) ?? 0) - (was.get(id) ?? 0) };
+  }, [k, plan, res, id]);
+  const t0 = res.totals;
+  const D = ({ a, b, unit, d = 1, better = "down" }: { a: number; b: number; unit: string; d?: number; better?: "down" | "up" }) => {
+    const x = b - a, same = Math.abs(x) < 10 ** -d / 2, good = better === "down" ? x < 0 : x > 0;
+    return <span className="num" style={{ color: same ? "var(--ink-3)" : good ? "var(--ok)" : "var(--bad)" }}>{fa(b, d)}{unit}<small className="ms-1">{same ? "" : `(${x > 0 ? "+" : "−"}${fa(Math.abs(x), d)})`}</small></span>;
+  };
+  return (
+    <Group title="اگر این اتفاق بیفتد؟">
+      <div className="flex flex-wrap gap-1">
+        {WHATIF.map((w) => <button key={w.key} className="chip h-8!" aria-pressed={k === w.key} onClick={() => setK(k === w.key ? null : w.key)}>{w.label}</button>)}
+      </div>
+      {!out && <p className="mt-2 text-[11.5px] leading-5 text-ink-3">یک حالت را بزنید تا کل سناریو با همان فرض دوباره حساب شود.</p>}
+      {out && <div className="mt-2 space-y-2 rise">
+        <div className="grid grid-cols-3 gap-1.5 text-[12px]">
+          <div className="whatif-kpi"><i>تأمین</i><D a={t0.coverage * 100} b={out.t.coverage * 100} unit="٪" d={0} better="up" /></div>
+          <div className="whatif-kpi"><i>بها $/t</i><D a={t0.avgLanded} b={out.t.avgLanded} unit="" /></div>
+          <div className="whatif-kpi"><i>زمان</i><D a={t0.avgEta} b={out.t.avgEta} unit=" روز" /></div>
+        </div>
+        <p className="text-[11.5px] text-ink-2">{out.own < -0.3 ? `${fa(-out.own, 1)} هزار تن از این مسیر جابه‌جا می‌شود` : "بار این مسیر تقریباً ثابت می‌ماند"}{out.gain.length ? " و به این مسیرها می‌رود:" : "."}</p>
+        {out.gain.map((g) => { const r = routes.find((x) => x.id === g.rid); return r && (
+          <button key={g.rid} className="flex w-full items-center gap-2 rounded-xl px-2 py-1.5 text-start text-[12px] hover:bg-control-hover" onClick={() => select({ kind: "route", id: g.rid })} title="دیدن روی نقشه">
+            <span className="h-1 w-4 shrink-0 rounded-full" style={{ background: `var(--${legMode(r.legs[0])})` }} />
+            <span className="min-w-0 flex-1 truncate font-semibold">{[r.legs[0].from, ...r.legs.map((l) => l.to)].join(" ← ")}</span>
+            <span className="num shrink-0 text-[11px] text-ok">+{fa(g.d, 1)}</span>
+          </button>
+        ); })}
+        <button className="btn h-8! w-full justify-center border border-line text-[12px]! text-brand!" onClick={() => setPlan({ overrides: { ...plan.overrides, [id]: { ...(plan.overrides[id] ?? {}), ...out.w.o } } })}>اعمال «{out.w.label}» در سناریو</button>
+      </div>}
+    </Group>
+  );
+}
+
 /** The route as one horizontal line that fills the width: stops as nodes, legs sized by distance, the followed shipment lit up. */
-export function Journey({ legs }: { legs: { from: string; to: string; mode: DMode; km: number }[] }) {
+export function Journey({ legs, bare = false }: { legs: { from: string; to: string; mode: DMode; km: number }[]; bare?: boolean }) {
   const follow = useApp((s) => s.follow), hop = useApp((s) => s.followHop), set = useApp((s) => s.set);
   const tot = legs.reduce((a, l) => a + l.km, 0);
   return (
@@ -187,10 +258,10 @@ export function Journey({ legs }: { legs: { from: string; to: string; mode: DMod
           <span className="name">{legs[legs.length - 1].to}<em>مقصد</em></span>
         </div>
       </div>
-      <div className="mt-3 flex items-center gap-2">
+      {!bare && <div className="mt-3 flex items-center gap-2">
         <button className="btn btn-primary h-8! text-[12px]!" aria-pressed={follow} onClick={() => set({ follow: !follow, followHop: 0 })}>{follow ? <Pause size={14} color="currentColor" /> : <Play size={14} color="currentColor" />}{follow ? "توقف" : "دنبال کردن محموله"}</button>
         <span className="text-[11.5px] text-ink-3">{follow ? "محموله روی نقشه حرکت می‌کند و ایستگاه فعلی این‌جا روشن می‌شود." : `${fa(legs.length)} بخش${tot ? ` · ${fa(Math.round(tot))} کیلومتر` : ""}`}</span>
-      </div>
+      </div>}
     </div>
   );
 }
@@ -208,10 +279,12 @@ export function relatedRoutes(id: string, res: ReturnType<typeof useApp.getState
 
 function Related({ id }: { id: string }) {
   const res = useApp((s) => s.res), select = useApp((s) => s.select);
-  const rel = relatedRoutes(id, res);
+  const all = relatedRoutes(id, res);
+  const [more, setMore] = useState(false);
+  const rel = more ? all : all.slice(0, 3);
   return (
-    <Group title={`جریان‌های مرتبط · ${fa(rel.length)}`}>
-      {!rel.length && <p className="text-[12px] text-ink-3">جریان فعال دیگری با این مبدأ یا مبدأ ورود نیست.</p>}
+    <Group title={`جریان‌های مرتبط · ${fa(all.length)}`}>
+      {!all.length && <p className="text-[12px] text-ink-3">جریان فعال دیگری با این مبدأ یا مبدأ ورود نیست.</p>}
       <ul className="space-y-0.5">
         {rel.map(({ r, kt, why }) => (
           <li key={r.id}><button className="flex w-full items-center gap-2 rounded-xl px-2 py-1.5 text-start text-[12px] hover:bg-control-hover" onClick={() => select({ kind: "route", id: r.id })}>
@@ -221,6 +294,7 @@ function Related({ id }: { id: string }) {
           </button></li>
         ))}
       </ul>
+      {all.length > 3 && <button className="btn mt-1 h-7! w-full justify-center text-[11.5px]!" onClick={() => setMore(!more)}>{more ? "کمتر" : `${fa(all.length - 3)} جریان دیگر`}</button>}
     </Group>
   );
 }
@@ -230,12 +304,14 @@ function SampleCard({ id }: { id: string }) {
   if (!s) return null;
   return (
     <>
-      <div className="sheet-grid">
-        <Group title="درباره‌ی این جریان">
-          <div className="text-[12px] text-ink-3">{commodityFa[s.commodity] ?? s.commodity} · خارج از داده‌ی IAPS</div>
-          <p className="mt-2 text-[12.5px] leading-6 text-ink-2">برای نشان دادن رقبای خرید و الگوی حمل در دنیا. حجم حدود {fa(s.kt)} هزار تن در ماه، عدد نمایشی است و وارد محاسبه‌ی سناریو نمی‌شود.</p>
-        </Group>
-        <Group title="مسیر از مبدأ تا مقصد" className="col-span-full"><Journey legs={s.legs.map((l) => ({ from: l.from, to: l.to, mode: l.mode, km: 0 }))} /></Group>
+      <div className="space-y-3">
+        <div className="kpi-strip" style={{ gridTemplateColumns: "1.25fr repeat(3, 1fr)" }}>
+          <div className="kpi verdict" data-tone="ok"><span className="k">نوع جریان</span><span className="v">نمونه‌ی جهانی</span><span className="s">خارج از محاسبه‌ی سناریو</span></div>
+          <div className="kpi"><span className="k">کالا</span><span className="v">{commodityFa[s.commodity] ?? s.commodity}</span><span className="s">رقیب خرید در بازار جهانی</span></div>
+          <div className="kpi"><span className="k">حجم ماهانه</span><span className="v num">{fa(s.kt)}<small> هزار تن</small></span><span className="s">عدد نمایشی</span></div>
+          <div className="kpi"><span className="k">بخش‌های مسیر</span><span className="v num">{fa(s.legs.length)}</span><span className="s">{[...new Set(s.legs.map((l) => modeFa[l.mode]))].join("، ")}</span></div>
+        </div>
+        <PathLine legs={s.legs.map((l) => ({ from: l.from, to: l.to, mode: l.mode, km: 0 }))} />
       </div>
     </>
   );

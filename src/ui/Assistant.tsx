@@ -82,6 +82,17 @@ function answer(q0: string): Msg {
 
 const SUGGEST = ["چرا کمبود داریم؟", "اگر آذربایجان بسته شود؟", "۳ روزه چقدر می‌رسد؟", "ذرت را هم اضافه کن", "بهترین مسیر", "وضعیت تهران"];
 
+/** Reveals text a few characters at a time. */
+function Typer({ text, onDone, onTick }: { text: string; onDone: () => void; onTick: () => void }) {
+  const [n, setN] = useState(0);
+  useEffect(() => {
+    if (n >= text.length) { onDone(); return; }
+    const t = window.setTimeout(() => { setN((x) => Math.min(text.length, x + 3)); onTick(); }, 16);
+    return () => window.clearTimeout(t);
+  }, [n, text]);
+  return <>{text.slice(0, n)}<span className="caret" /></>;
+}
+
 const hello: Msg = { who: "ai", text: "سلام. درباره‌ی همین سناریو بپرسید یا بگویید چه چیزی را بیازمایم. هر پاسخ مستقیم از عددهای موتور محاسبه می‌آید و روی نقشه هم نشان داده می‌شود." };
 // One conversation shared by the side panel and the full-screen view.
 let shared: Msg[] = [hello];
@@ -92,18 +103,27 @@ export function Chat({ suggest = SUGGEST, compact = false }: { suggest?: string[
   const [q, setQ] = useState("");
   const end = useRef<HTMLDivElement>(null);
   useEffect(() => { shared = msgs; end.current?.scrollIntoView({ behavior: "smooth", block: "end" }); }, [msgs]);
-  const ask = (text: string) => { if (!text.trim()) return; setMsgs((m) => [...m, { who: "me", text }, answer(text)]); setQ(""); };
+  const [thinking, setThinking] = useState(false);
+  const [typed, setTyped] = useState<number | null>(null);
+  const ask = (text: string) => {
+    if (!text.trim() || thinking) return;
+    setMsgs((m) => [...m, { who: "me", text }]); setQ(""); setThinking(true);
+    // A short "analysing" beat, then the answer types itself out.
+    window.setTimeout(() => { const a = answer(text); setThinking(false); setMsgs((m) => { setTyped(m.length); return [...m, a]; }); }, 900 + Math.random() * 700);
+  };
+  useEffect(() => { if (thinking) end.current?.scrollIntoView({ behavior: "smooth", block: "end" }); }, [thinking]);
   return (
     <>
       <div className="min-h-0 flex-1 space-y-2 overflow-y-auto p-3" aria-live="polite">
         {msgs.map((m, i) => (
           <div key={i} className={`flex ${m.who === "me" ? "justify-start" : "justify-end"}`}>
             <div className={`max-w-[88%] whitespace-pre-line rounded-2xl px-3 py-2 text-[12.5px] leading-6 ${m.who === "me" ? "bg-brand text-brand-ink" : "bg-control"}`}>
-              {m.text}
-              {m.actions && <div className="mt-1.5 flex flex-wrap gap-1">{m.actions.map((a) => <button key={a.label} className="chip h-7! bg-[var(--glass-strong)]!" onClick={a.run}>{a.label}</button>)}</div>}
+              {typed === i ? <Typer text={m.text} onDone={() => setTyped(null)} onTick={() => end.current?.scrollIntoView({ block: "end" })} /> : m.text}
+              {typed !== i && m.actions && <div className="mt-1.5 flex flex-wrap gap-1">{m.actions.map((a) => <button key={a.label} className="chip h-7! bg-[var(--glass-strong)]!" onClick={a.run}>{a.label}</button>)}</div>}
             </div>
           </div>
         ))}
+        {thinking && <div className="flex justify-end"><div className="flex items-center gap-2 rounded-2xl bg-control px-3 py-2 text-[12px] text-ink-3"><span className="dots"><i /><i /><i /></span>در حال تحلیل سناریو…</div></div>}
         <div ref={end} />
       </div>
       <div className={`flex flex-wrap gap-1 px-3 pb-2 ${compact ? "max-h-20 overflow-y-auto" : ""}`}>{suggest.map((s) => <button key={s} className="chip h-7!" onClick={() => ask(s)}>{s}</button>)}</div>

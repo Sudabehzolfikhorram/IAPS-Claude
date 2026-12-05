@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Global, Map, I3DRotate, Shapes, RecordCircle, Trash, ExportSquare, DocumentDownload, Gallery, Code, Printer, TextBlock, Activity, Stop, ArrowUp2, InfoCircle, Location } from "iconsax-reactjs";
+import { Global, Map, Shapes, RecordCircle, Trash, ExportSquare, DocumentDownload, Gallery, Code, Printer, TextBlock, Activity, Stop, ArrowUp2, InfoCircle, Location } from "iconsax-reactjs";
 import { commodityFa, DMODES_ALL, modeFa } from "../data/model";
 import { useApp, type Projection } from "../state";
 import { exportCsv, exportJson, exportPng } from "./exporters";
@@ -10,7 +10,7 @@ import type { Map as MLMap } from "maplibre-gl";
 function flyView(v: { center: [number, number]; zoom: number }, pitch: number) {
   const st = useApp.getState();
   const e = (window as unknown as { __gzEarth?: { fly: (lng: number, lat: number, d: number) => void } }).__gzEarth;
-  if (e && (st.projection === "earth" || st.projection === "atlas")) { if (st.selection) st.select(null); e.fly(v.center[0], v.center[1], v.zoom > 4 ? 3.4 : 6.2); return; }
+  if (e && st.projection === "earth") { if (st.selection) st.select(null); e.fly(v.center[0], v.center[1], v.zoom > 4 ? 3.4 : 6.2); return; }
   const m = (window as unknown as { __gzMap?: Record<string, MLMap> }).__gzMap?.main;
   if (!m) return;
   if (st.selection) st.select(null);
@@ -19,31 +19,16 @@ function flyView(v: { center: [number, number]; zoom: number }, pitch: number) {
 }
 
 const MODE_SHORT: Record<string, string> = { sea: "دریایی", rail: "ریلی", road: "جاده‌ای", reefer: "یخچالی", transit: "ترانزیت", air: "هوایی" };
-const PROJ: [Projection, string, typeof Global][] = [["earth", "زمین واقعی", Global], ["atlas", "اطلس ساده", Global], ["globe", "کره‌ی نقشه", Global], ["flat", "دوبعدی", Map], ["tilt", "سه‌بعدی با ارتفاع", I3DRotate]];
+const PROJ: [Projection, string, typeof Global][] = [["earth", "کره‌ی سه‌بعدی", Global], ["flat", "نقشه‌ی دوبعدی", Map]];
 
-/** Shows only the current view; the other two unfold on click. */
+/** Two views only: the 3D globe and the flat 2D map, as a segmented switch. */
 function ViewSwitch() {
   const projection = useApp((s) => s.projection), set = useApp((s) => s.set);
-  const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!open) return;
-    const h = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node)) setOpen(false); };
-    document.addEventListener("mousedown", h);
-    return () => document.removeEventListener("mousedown", h);
-  }, [open]);
-  const cur = PROJ.find((p) => p[0] === projection)!;
-  const Cur = cur[2];
   return (
-    <div ref={ref} className="relative">
-      <button className="btn gap-1.5 font-semibold text-ink" aria-expanded={open} aria-label={`نما: ${cur[1]}`} onClick={() => setOpen(!open)}><Cur size={16} color="currentColor" />{cur[1]}<ArrowUp2 size={12} color="currentColor" className={open ? "rotate-180" : ""} /></button>
-      {open && (
-        <div className="island rise absolute top-11 start-0 z-40 flex flex-col gap-0.5 p-1" style={{ ["--radius" as string]: "16px" }}>
-          {PROJ.map(([k, l, I]) => (
-            <button key={k} className="btn justify-start whitespace-nowrap" aria-pressed={projection === k} onClick={() => { set({ projection: k }); setOpen(false); }}><I size={16} color="currentColor" />{l}</button>
-          ))}
-        </div>
-      )}
+    <div role="radiogroup" aria-label="نمای نقشه" className="flex items-center gap-0.5 rounded-full bg-control p-0.5">
+      {PROJ.map(([k, l, I]) => (
+        <button key={k} role="radio" aria-checked={projection === k} className={`btn h-8! ${projection === k ? "bg-[var(--glass-strong)]! font-bold text-ink! shadow-sm" : ""}`} onClick={() => set({ projection: k })}><I size={15} color="currentColor" />{l}</button>
+      ))}
     </div>
   );
 }
@@ -98,16 +83,6 @@ export function Dock() {
         <button className="icon-btn size-8!" aria-pressed={s.drawing === "circle"} title="انتخاب محدوده با دایره" aria-label="کشیدن دایره" onClick={() => draw("circle")}><RecordCircle size={15} color="currentColor" /></button>
         {s.area && <button className="icon-btn size-8!" title="پاک کردن محدوده" aria-label="پاک کردن محدوده" onClick={() => s.set({ area: null })}><Trash size={15} color="var(--bad)" /></button>}
       </div>
-      <Pop icon={<InfoCircle size={16} color="currentColor" />} label="نمادها">
-        <div className="space-y-1 p-1.5 text-[12px]">
-          <p className="pb-1 text-[11px] text-ink-3">رنگ هر خط شیوه‌ی حمل است؛ از نوار پایین هر کدام را روشن یا خاموش کنید.</p>
-          <div className="flex items-center gap-2"><span className="h-1.5 w-7 rounded-full" style={{ background: "repeating-linear-gradient(90deg, var(--bad) 0 4px, transparent 4px 7px)", boxShadow: "0 0 6px var(--bad)" }} />اختلال یا مسیر پرریسک</div>
-          <div className="flex items-center gap-2"><span className="grid w-7 place-items-center"><svg width="14" height="18" viewBox="0 0 64 80"><path d="M32 76C32 76 8 50 8 31a24 24 0 0 1 48 0c0 19-24 45-24 45Z" fill="var(--brand)" /></svg></span>مبدأ بارگیری</div>
-          <div className="flex items-center gap-2"><span className="grid w-7 place-items-center"><svg width="16" height="17" viewBox="0 0 72 76"><path d="M36 4 64 14v22c0 18-13 30-28 36C21 66 8 54 8 36V14L36 4Z" fill="#2b1b66" /></svg></span>مبدأ ورود به ایران</div>
-          <div className="flex items-center gap-2"><span className="grid w-7 place-items-center"><span className="size-3.5 rounded-full border-[3px] border-[var(--ok)]" /></span>انبار استانی (حلقه = سهم تأمین)</div>
-          <p className="pt-1 text-[10.5px] leading-5 text-ink-3">ضخامت خط = حجم بار. خطوط کم‌رنگ: مسیرهای بی‌سهم یا نمونه‌های جهانی.</p>
-        </div>
-      </Pop>
       <Pop icon={<ExportSquare size={16} color="currentColor" />} label="خروجی">
         <Opt hint="PDF" onClick={() => window.print()}><span className="flex items-center gap-2"><Printer size={15} color="currentColor" />گزارش تحلیل</span></Opt>
         <Opt hint="CSV" onClick={() => exportCsv()}><span className="flex items-center gap-2"><DocumentDownload size={15} color="currentColor" />جدول تخصیص مسیرها</span></Opt>
@@ -125,7 +100,7 @@ export function DrawHint() {
   if (!drawing) return null;
   const text = drawing === "polygon" ? "نقطه‌ها را یکی‌یکی بزنید؛ برای بستن، دوباره روی نقطه‌ی اول بزنید." : drawing === "rectangle" ? "یک گوشه را بزنید، موس را ببرید و گوشه‌ی مقابل را بزنید." : "مرکز را بزنید، موس را ببرید و برای تعیین شعاع دوباره بزنید.";
   return (
-    <div className="island no-print pointer-events-auto absolute inset-x-0 top-[140px] z-30 mx-auto flex w-fit max-w-[calc(100vw-24px)] items-center gap-3 px-4 py-2.5 text-[12.5px] rise" style={{ ["--radius" as string]: "999px" }} role="status">
+    <div className="island no-print pointer-events-auto absolute inset-x-0 top-[92px] z-30 mx-auto flex w-fit max-w-[calc(100vw-24px)] items-center gap-3 px-4 py-2.5 text-[12.5px] rise" style={{ ["--radius" as string]: "999px" }} role="status">
       <span className="size-2 animate-pulse rounded-full bg-brand" /><span>{text}</span>
       <span className="text-ink-3"><span className="kbd">Esc</span> لغو</span>
       <button className="chip h-7!" onClick={() => set({ drawing: null })}>لغو</button>
@@ -140,4 +115,24 @@ export function briefText() {
     `سناریوی ${plan.commodities.map((c) => commodityFa[c]).join("، ")}: تأمین ${Math.round(t.coverage * 100)}٪، کمبود ${t.shortfall.toFixed(1)} هزار تن، ${t.avgLanded.toFixed(0)} دلار بر تن، ${t.avgEta.toFixed(1)} روز.`,
     ...res.issues.filter((i) => i.tone === "bad" || i.tone === "warn").map((i) => `• ${i.title}${i.alternatives[0] ? ` → ${i.alternatives[0].label}` : ""}`),
   ].join("\n");
+}
+
+/** Map key: a small info button in the corner, above the status bar. */
+export function LegendInfo() {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="gz-legend-info no-print pointer-events-auto">
+      {open && <div className="island rise mb-2 w-64 p-1.5" style={{ ["--radius" as string]: "16px" }}>
+        <div className="space-y-1 p-1.5 text-[12px]">
+          <p className="pb-1 text-[11px] text-ink-3">رنگ هر خط شیوه‌ی حمل است؛ از «فیلترها و نما» در بالا هر کدام را روشن یا خاموش کنید.</p>
+          <div className="flex items-center gap-2"><span className="h-1.5 w-7 rounded-full" style={{ background: "repeating-linear-gradient(90deg, var(--bad) 0 4px, transparent 4px 7px)", boxShadow: "0 0 6px var(--bad)" }} />اختلال یا مسیر پرریسک</div>
+          <div className="flex items-center gap-2"><span className="grid w-7 place-items-center"><svg width="14" height="18" viewBox="0 0 64 80"><path d="M32 76C32 76 8 50 8 31a24 24 0 0 1 48 0c0 19-24 45-24 45Z" fill="var(--brand)" /></svg></span>مبدأ بارگیری</div>
+          <div className="flex items-center gap-2"><span className="grid w-7 place-items-center"><svg width="16" height="17" viewBox="0 0 72 76"><path d="M36 4 64 14v22c0 18-13 30-28 36C21 66 8 54 8 36V14L36 4Z" fill="#2b1b66" /></svg></span>مبدأ ورود به ایران</div>
+          <div className="flex items-center gap-2"><span className="grid w-7 place-items-center"><span className="size-3.5 rounded-full border-[3px] border-[var(--ok)]" /></span>انبار استانی (حلقه = سهم تأمین)</div>
+          <p className="pt-1 text-[10.5px] leading-5 text-ink-3">ضخامت خط = حجم بار. خطوط کم‌رنگ: مسیرهای بی‌سهم یا نمونه‌های جهانی.</p>
+        </div>
+      </div>}
+      <button className="island grid size-10 place-items-center" style={{ ["--radius" as string]: "999px" }} aria-expanded={open} aria-label="راهنمای نمادهای نقشه" title="راهنمای نمادهای نقشه" onClick={() => setOpen(!open)}><InfoCircle size={18} color="currentColor" /></button>
+    </div>
+  );
 }

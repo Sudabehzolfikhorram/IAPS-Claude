@@ -64,7 +64,7 @@ function framePad() {
   const st = useApp.getState();
   const wide = st.panel === "scenario" || st.panel === "issues";
   // The bottom sheet takes up to ~38% of the height when something is picked.
-  return { top: 150, bottom: 110, left: 60, right: 60 + (st.panel ? (wide ? 780 : 372) : 0) };
+  return { top: 110, bottom: 40, left: 60, right: 60 + (st.panel ? (wide ? 780 : 372) : 0) };
 }
 const EMPTY = { type: "FeatureCollection", features: [] } as unknown as GeoJSON.GeoJSON;
 /** The Three.js views (earth, atlas) sit on top; underneath MapLibre keeps a globe so switching back is instant. */
@@ -395,7 +395,8 @@ export function MapStage({ variant = "main", res: resProp, onMap }: { variant?: 
     if (!selection) return;
     const fp = framePad();
     const pad = { top: fp.top, bottom: fp.bottom, left: Math.max(0, fp.left - 24), right: Math.max(0, fp.right - 76) };
-    const fit = (b: [[number, number], [number, number]], maxZoom: number) => { if (b[1][0] - b[0][0] > 100) { map.flyTo({ center: [(b[0][0] + b[1][0]) / 2, Math.max(-35, Math.min(45, (b[0][1] + b[1][1]) / 2))], zoom: 1.75 + zAdj(), pitch: 0, duration: 1800, essential: true }); return; } try { map.fitBounds(b, { padding: pad, duration: 1400, maxZoom }); } catch { /* padding larger than the map on tiny screens */ } };
+    const fit = (b: [[number, number], [number, number]], maxZoom: number) => { if (b[1][0] - b[0][0] > 100) { map.flyTo({ center: [(b[0][0] + b[1][0]) / 2, Math.max(-35, Math.min(45, (b[0][1] + b[1][1]) / 2))], zoom: 1.75 + zAdj(), pitch: 0, duration: 1800, essential: true }); return; } // The sheet docks under the map first; fit once the map has its new size.
+      window.setTimeout(() => { try { map.resize(); map.fitBounds(b, { padding: pad, duration: 1200, maxZoom }); } catch { /* padding larger than the map on tiny screens */ } }, 60); };
     if (selection.kind === "route") { const r = routes.find((x) => x.id === selection.id); if (r) fit(routeBounds(r), 6); }
     if (selection.kind === "sample") { const s = SAMPLE_FLOWS.find((x) => x.id === selection.id); if (s) fit(routeBounds({ coords: s.legs.flatMap((l) => sampleCoords(l)) }), 5); }
     if (selection.kind === "domlink") { const r = domLinks.find((x) => x.id === selection.id); if (r) fit(routeBounds(r), 7); }
@@ -492,7 +493,7 @@ export function MapStage({ variant = "main", res: resProp, onMap }: { variant?: 
     const tick = (now: number) => {
       raf = requestAnimationFrame(tick);
       const ep = useApp.getState();
-      if (variant === "main" && (ep.projection === "earth" || ep.projection === "atlas") && !ep.drawing) return; // the Three.js globe is on top
+      if (variant === "main" && ep.projection === "earth") return; // the Three.js globe is on top
       const t = (now - start) / 1000;
       const b = builtRef.current;
       if (animate && b && !reduce) {
@@ -557,7 +558,7 @@ export function MapStage({ variant = "main", res: resProp, onMap }: { variant?: 
     if (drawRef.current && drawReady.current !== ready) stopDraw();
     drawReady.current = ready;
     if (!drawing) { stopDraw(); map.doubleClickZoom.enable(); map.getCanvas().style.cursor = ""; return; }
-    if (projection !== "flat") { useApp.getState().set({ projection: "flat" }); return; }
+    if (projection !== "flat") return; // on the globe the Three.js view handles drawing itself
     if (!styleLoaded(map)) return;
     map.doubleClickZoom.disable();
     const brand = toHex(cssColor("--brand"));

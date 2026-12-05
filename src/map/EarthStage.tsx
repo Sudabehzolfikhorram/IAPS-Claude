@@ -18,10 +18,15 @@ import { domLinks, gateways, hubs, routes, type DMode, type LngLat } from "../da
 import { SAMPLE_FLOWS, sampleCoords } from "../data/samples";
 import { useApp } from "../state";
 import { buildDomestic, buildGlobal } from "./features";
+import booleanIntersects from "@turf/boolean-intersects";
+import booleanPointInPolygon from "@turf/boolean-point-in-polygon";
+import type { Feature, Polygon } from "geojson";
+import { provinces, provinceById } from "../data/iran";
 import { cssColor } from "./style";
 import { sunPosition } from "./daynight";
 
 const R = 2;
+const ringsOf2 = (g: Polygon | import("geojson").MultiPolygon) => (g.type === "Polygon" ? [g.coordinates[0]] : g.coordinates.map((p) => p[0]));
 const DEG = Math.PI / 180;
 const ll2v = (lon: number, lat: number, r = R) => {
   const phi = (90 - lat) * DEG, th = (lon + 180) * DEG;
@@ -86,7 +91,7 @@ const FLY_VERT = /* glsl */ `
     float d = uTime - aIndex; if (d < 0.0) d += uTotal;
     vA = d < uLength ? 1.0 - d / uLength : 0.0;
     vC = aColor;
-    gl_PointSize = vA > 0.0 ? max(1.5, vA * vA * uSize * uPx * (6.0 / -vp.z)) : 0.0;
+    gl_PointSize = vA > 0.0 ? clamp(vA * vA * uSize * uPx * (6.0 / -vp.z), 1.2, 9.0 * uPx) : 0.0;
   }`;
 const FLY_FRAG = /* glsl */ `
   uniform float uOpacity; varying float vA; varying vec3 vC;
@@ -112,7 +117,7 @@ function liftLeg(coords: LngLat[], bowScale: number): THREE.Vector3[] {
   let len = 0;
   const cum = [0];
   for (let i = 1; i < units.length; i++) { len += units[i].angleTo(units[i - 1]); cum.push(len); }
-  const bow = Math.min(0.09, len * bowScale);
+  const bow = Math.min(0.05, len * bowScale);
   return units.map((u, i) => u.multiplyScalar(R * (1.004 + bow * Math.sin(Math.PI * (len ? cum[i] / len : 0)))));
 }
 
@@ -141,7 +146,7 @@ export function EarthStage() {
     const camera = new THREE.PerspectiveCamera(42, el.clientWidth / el.clientHeight, 0.05, 1000);
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true; controls.dampingFactor = 0.07; controls.enablePan = false;
-    controls.minDistance = 2.35; controls.maxDistance = 16; controls.rotateSpeed = 0.55; controls.zoomSpeed = 0.8;
+    controls.minDistance = 2.35; controls.maxDistance = 16; controls.rotateSpeed = 0.4; controls.zoomSpeed = 0.35; controls.minDistance = 2.18;
     controls.autoRotate = !reduce; controls.autoRotateSpeed = 0.35;
 
     const loader = new THREE.TextureLoader();
@@ -173,6 +178,28 @@ export function EarthStage() {
     scene.add(atmo);
 
     const flowsG = new THREE.Group(); scene.add(flowsG);
+    const areaG = new THREE.Group(); scene.add(areaG);
+    const drawG = new THREE.Group(); scene.add(drawG);
+    // Province borders: drawn once, shown when the camera comes close to Iran or on the domestic page.
+    const bordersG = new THREE.Group(); scene.add(bordersG);
+    const borderMat = new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.55, depthWrite: false });
+    const ringPts = (ring: number[][], r = R * 1.0012) => {
+      const out: THREE.Vector3[] = [];
+      for (let i = 0; i < ring.length; i++) {
+        const a = ll2v(ring[i][0], ring[i][1], 1);
+        if (i) { const b = out[out.length - 1].clone().normalize(), st = Math.max(1, Math.ceil(a.angleTo(b) / (0.25 * DEG))); for (let k = 1; k < st; k++) out.push(b.clone().lerp(a, k / st).normalize().multiplyScalar(r)); }
+        out.push(a.multiplyScalar(r));
+      }
+      return out;
+    };
+    const ringsOf = (g: Polygon | import("geojson").MultiPolygon) => (g.type === "Polygon" ? [g.coordinates[0]] : g.coordinates.map((p) => p[0]));
+    for (const f of provinces.features) for (const ring of ringsOf(f.geometry)) {
+      const pts = ringPts(ring as number[][]);
+      const seg: THREE.Vector3[] = [];
+      for (let i = 1; i < pts.length; i++) seg.push(pts[i - 1], pts[i]);
+      bordersG.add(new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(seg), borderMat));
+    }
+    let drawPts: LngLat[] = [];
     const hitG = new THREE.Group(); scene.add(hitG);
     const ripG = new THREE.Group(); scene.add(ripG);
     let comets: { mat: THREE.ShaderMaterial; total: number; t: number; speed: number; ends: THREE.Vector3; fire: () => void }[] = [];
@@ -207,8 +234,22 @@ export function EarthStage() {
       zoomK = zk(); zoomBucket = Math.round(Math.log2(zoomK) * 3);
       const st = useApp.getState();
       const sel = st.selection;
-      const dom = st.page === "domestic";
+      const dom = st.page === "domestic" || sel?.kind === "province" || sel?.kind === "hub";
       const pick = sel?.kind === "route" || sel?.kind === "sample" || sel?.kind === "domlink" ? sel.id : null;
+      // A province or warehouse in focus: only the domestic links that feed it.
+      const focusHub = sel?.kind === "province" ? provinceById[sel.id]?.hub : sel?.kind === "hub" ? sel.id : null;
+      disposeGroup(areaG);
+      if (sel?.kind === "province") {
+        const pf = provinces.features.find((x) => x.properties.id === sel.id);
+        if (pf) for (const ring of ringsOf(pf.geometry)) areaG.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(ringPts(ring as number[][], R * 1.002)), 300, 0.0022 * Math.max(0.3, zk()), 4, true), new THREE.MeshBasicMaterial({ color: new THREE.Color(cssColor("--brand")) })));
+      }
+      const area = st.area;
+      if (area) {
+        const pts = ringPts(area.geometry.coordinates[0] as number[][], R * 1.002);
+        areaG.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineDashedMaterial({ color: new THREE.Color(cssColor("--brand")), dashSize: 0.01, gapSize: 0.006 })));
+        (areaG.children[areaG.children.length - 1] as THREE.Line).computeLineDistances();
+      }
+      const inArea = area && !(st.page === "domestic") ? new Set(routes.filter((r) => booleanIntersects({ type: "Feature", geometry: { type: "LineString", coordinates: r.coords }, properties: {} }, area)).map((r) => r.id)) : null;
       disposeGroup(flowsG); disposeGroup(hitG); disposeGroup(ripG);
       comets = []; ripples = []; flows = [];
       labels.forEach((l) => l.el.remove()); labels = [];
@@ -223,12 +264,14 @@ export function EarthStage() {
         if (p.leg === 0 && p.used) startOf.set(p.rid, f.geometry.coordinates[0] as LngLat);
         if (!st.layers.routes && !p.sample) continue;
         if (pick ? p.rid !== pick : !p.used && !p.sample) continue;
+        if (inArea && !inArea.has(p.rid)) continue;
+        if (focusHub && domLinks.find((x) => x.id === p.rid)?.hub !== focusHub) continue;
         const arr = byRoute.get(p.rid) ?? []; arr.push(f); byRoute.set(p.rid, arr);
       }
       for (const [rid, fs] of byRoute) {
         fs.sort((a, c) => a.properties!.leg - c.properties!.leg);
         const p0 = fs[0].properties!;
-        const legs = fs.map((f) => ({ dm: f.properties!.dm as DMode, pts: liftLeg(f.geometry.coordinates as LngLat[], 0.08) }));
+        const legs = fs.map((f) => ({ dm: f.properties!.dm as DMode, pts: liftLeg(f.geometry.coordinates as LngLat[], 0.05) }));
         const total: THREE.Vector3[] = [], colors: THREE.Color[] = [];
         legs.forEach((l, i) => l.pts.forEach((v, k) => { if (i && !k) return; total.push(v); colors.push(pal[l.dm] ?? pal.sea); }));
         const first = fs[0].geometry.coordinates[0] as LngLat, lastF = fs[fs.length - 1].geometry.coordinates, last = lastF[lastF.length - 1] as LngLat;
@@ -238,12 +281,12 @@ export function EarthStage() {
       const ends = new Map<string, { v: THREE.Vector3; c: THREE.Color; name: string }>();
       for (const f of flows) {
         const selected = pick === f.id;
-        const w = zoomK * (dom ? 0.6 : 1) * (selected ? 0.0105 : f.sample ? 0.0042 : Math.min(0.009, 0.004 + Math.sqrt(Math.max(0, f.kt)) * 0.0007));
+        const w = Math.max(0.16, zoomK) * (dom ? 0.6 : 1) * (selected ? 0.0105 : f.sample ? 0.0042 : Math.min(0.009, 0.004 + Math.sqrt(Math.max(0, f.kt)) * 0.0007));
         for (const l of f.legs) {
           const curve = new THREE.CatmullRomCurve3(l.pts);
           const seg = Math.min(400, l.pts.length * 3);
           const col = pal[l.dm] ?? pal.sea;
-          const core = new THREE.Mesh(new THREE.TubeGeometry(curve, seg, w, 8, false), new THREE.ShaderMaterial({ uniforms: { uColor: { value: col }, uOpacity: { value: selected ? 0.95 : f.sample ? 0.45 : 0.75 } }, vertexShader: PLAIN_VERT, fragmentShader: TRACK_FRAG, transparent: true, depthWrite: false }));
+          const core = new THREE.Mesh(new THREE.TubeGeometry(curve, seg, w, 8, false), new THREE.ShaderMaterial({ uniforms: { uColor: { value: f.fault ? new THREE.Color("#ff3b3b") : col }, uOpacity: { value: selected ? 0.95 : f.sample ? 0.4 : 0.8 } }, vertexShader: PLAIN_VERT, fragmentShader: TRACK_FRAG, transparent: true, depthWrite: false }));
           const glow = new THREE.Mesh(new THREE.TubeGeometry(curve, seg, w * 3.2, 8, false), new THREE.ShaderMaterial({ uniforms: { uColor: { value: f.fault ? new THREE.Color("#ff4d4d") : col }, uOpacity: { value: selected ? 0.28 : f.fault ? 0.3 : 0.12 } }, vertexShader: PLAIN_VERT, fragmentShader: TRACK_FRAG, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
           flowsG.add(glow, core);
           const hit = new THREE.Mesh(new THREE.TubeGeometry(curve, Math.min(120, seg), 0.03, 5, false), new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false, colorWrite: false }));
@@ -257,11 +300,11 @@ export function EarthStage() {
         const g = new THREE.BufferGeometry();
         g.setAttribute("position", new THREE.BufferAttribute(pos, 3)); g.setAttribute("aIndex", new THREE.BufferAttribute(idx, 1)); g.setAttribute("aColor", new THREE.BufferAttribute(colA, 3));
         const len = Math.max(12, Math.min(n * 0.22, 60));
-        const mat = new THREE.ShaderMaterial({ uniforms: { uTime: { value: Math.random() * n }, uLength: { value: len }, uSize: { value: selected ? 7 : 4.5 }, uTotal: { value: n }, uOpacity: { value: 1 }, uPx: { value: renderer.getPixelRatio() } }, vertexShader: FLY_VERT, fragmentShader: FLY_FRAG, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending });
+        const mat = new THREE.ShaderMaterial({ uniforms: { uTime: { value: Math.random() * n }, uLength: { value: len }, uSize: { value: (selected ? 4.5 : 3) * Math.max(0.45, Math.min(1, zoomK)) }, uTotal: { value: n }, uOpacity: { value: 1 }, uPx: { value: renderer.getPixelRatio() } }, vertexShader: FLY_VERT, fragmentShader: FLY_FRAG, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending });
         const pts = new THREE.Points(g, mat); pts.renderOrder = 5; flowsG.add(pts);
         const endV = f.total[n - 1], endC = f.colors[n - 1];
-        const c = { mat, total: n, t: mat.uniforms.uTime.value as number, speed: (n / Math.max(3.2, Math.min(9, n / 30))) * (selected ? 0.8 : 1), ends: endV, fire: () => undefined as void };
-        if (!pick) c.fire = () => { const r = makeRipple(endV, endC, false); r.p = 0; };
+        const c = { mat, total: n, t: mat.uniforms.uTime.value as number, speed: (n / Math.max(6, Math.min(16, n / 18))) * (selected ? 0.8 : 1), ends: endV, fire: () => undefined as void };
+        void endC;
         comets.push(c);
         ends.set(`o:${f.ends[0]}`, { v: ll2v(f.ends[0][0], f.ends[0][1]), c: f.colors[0], name: f.endNames[0] });
         ends.set(`d:${f.ends[1]}`, { v: ll2v(f.ends[1][0], f.ends[1][1]), c: endC, name: f.endNames[1] });
@@ -272,10 +315,6 @@ export function EarthStage() {
       if (pick) {
         const f = flows[0];
         if (f) {
-          makeRipple(ll2v(f.ends[0][0], f.ends[0][1]), f.colors[0], true, 0);
-          makeRipple(ll2v(f.ends[0][0], f.ends[0][1]), f.colors[0], true, 0.5);
-          makeRipple(ll2v(f.ends[1][0], f.ends[1][1]), f.colors[f.colors.length - 1], true, 0.25);
-          makeRipple(ll2v(f.ends[1][0], f.ends[1][1]), f.colors[f.colors.length - 1], true, 0.75);
           addLabel(ll2v(f.ends[0][0], f.ends[0][1]), `مبدأ · ${f.endNames[0]}`, "end");
           addLabel(ll2v(f.ends[1][0], f.ends[1][1]), `مقصد · ${f.endNames[1]}`, "end");
           f.legs.slice(1).forEach((l) => addLabel(l.pts[0], "", "hop"));
@@ -310,14 +349,15 @@ export function EarthStage() {
               pts.forEach((v, i) => { fp.set([v.x, v.y, v.z], i * 3); fi[i] = i; fc.set([fanCol.r, fanCol.g, fanCol.b], i * 3); });
               const g = new THREE.BufferGeometry();
               g.setAttribute("position", new THREE.BufferAttribute(fp, 3)); g.setAttribute("aIndex", new THREE.BufferAttribute(fi, 1)); g.setAttribute("aColor", new THREE.BufferAttribute(fc, 3));
-              const mat = new THREE.ShaderMaterial({ uniforms: { uTime: { value: (k * 7) % n }, uLength: { value: 14 }, uSize: { value: 3 }, uTotal: { value: n + 1 }, uOpacity: { value: 0.9 }, uPx: { value: renderer.getPixelRatio() } }, vertexShader: FLY_VERT, fragmentShader: FLY_FRAG, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending });
+              const mat = new THREE.ShaderMaterial({ uniforms: { uTime: { value: (k * 7) % n }, uLength: { value: 14 }, uSize: { value: 2.2 * Math.max(0.45, Math.min(1, zoomK)) }, uTotal: { value: n + 1 }, uOpacity: { value: 0.9 }, uPx: { value: renderer.getPixelRatio() } }, vertexShader: FLY_VERT, fragmentShader: FLY_FRAG, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending });
               flowsG.add(new THREE.Points(g, mat));
-              comets.push({ mat, total: n + 1, t: mat.uniforms.uTime.value as number, speed: 22, ends: hub, fire: () => undefined });
+              comets.push({ mat, total: n + 1, t: mat.uniforms.uTime.value as number, speed: 12, ends: hub, fire: () => undefined });
             });
           }
           if (st.follow) vehicle = { f, t: keepT };
         }
       } else {
+        if (sel?.kind === "province") { const pp = provinceById[sel.id]; if (pp) addLabel(ll2v(pp.c[0], pp.c[1]), `استان ${pp.fa}`, "end"); }
         const gws = new Set<string>();
         for (const f of flows) if (!f.sample) { const l = dom ? domLinks.find((x) => x.id === f.id) : undefined; const r = dom ? undefined : routes.find((x) => x.id === f.id); if (l) gws.add(l.gateway); else if (r) gws.add(r.gateway); }
         for (const gw of gws) { const g = gateways[gw]; addLabel(ll2v(g.ll[0], g.ll[1]), g.fa, "gw"); }
@@ -351,13 +391,48 @@ export function EarthStage() {
       const h = hits.find((x) => !eh || x.distance <= eh.distance + 0.02);
       return { h, eh };
     };
+    // ── Area drawing on the globe itself: the view never switches ──
+    let drawScreen: [number, number] | null = null;
+    const redrawDraft = (cursor?: LngLat) => {
+      disposeGroup(drawG);
+      const pts = cursor ? [...drawPts, cursor] : drawPts;
+      if (!pts.length) return;
+      const col = new THREE.Color(cssColor("--brand"));
+      if (pts.length > 1) drawG.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(ringPts(pts as unknown as number[][], R * 1.003)), new THREE.LineBasicMaterial({ color: col })));
+      for (const p of drawPts) { const m = new THREE.Mesh(new THREE.SphereGeometry(0.007, 10, 10), new THREE.MeshBasicMaterial({ color: col })); m.position.copy(ll2v(p[0], p[1], R * 1.003)); drawG.add(m); }
+      needs = true;
+    };
+    const finishArea = (ring: LngLat[]) => {
+      const closed = [...ring, ring[0]];
+      drawPts = []; drawScreen = null; redrawDraft();
+      useApp.getState().set({ area: { type: "Feature", properties: {}, geometry: { type: "Polygon", coordinates: [closed] } } as Feature<Polygon>, drawing: null, selection: null });
+    };
+    const addDrawPoint = (ll: LngLat, x: number, y: number) => {
+      const mode = useApp.getState().drawing;
+      if (mode === "polygon") {
+        if (drawPts.length >= 3 && drawScreen && Math.hypot(x - drawScreen[0], y - drawScreen[1]) < 14) { finishArea(drawPts); return; }
+        if (!drawPts.length) drawScreen = [x, y];
+        drawPts.push(ll); redrawDraft(); return;
+      }
+      if (!drawPts.length) { drawPts.push(ll); redrawDraft(); return; }
+      const a = drawPts[0];
+      if (mode === "rectangle") finishArea([a, [ll[0], a[1]], ll, [a[0], ll[1]]]);
+      else { const r = Math.hypot(ll[0] - a[0], ll[1] - a[1]); finishArea(Array.from({ length: 48 }, (_, i) => [a[0] + (r * Math.cos((i / 48) * Math.PI * 2)) / Math.cos(a[1] * DEG), a[1] + r * Math.sin((i / 48) * Math.PI * 2)] as LngLat)); }
+    };
+    const unsubDraw = useApp.subscribe((s2, prev) => { if (s2.drawing !== prev.drawing) { drawPts = []; drawScreen = null; redrawDraft(); controls.enableRotate = true; } });
     const onDown = (e: PointerEvent) => { down = { x: e.clientX, y: e.clientY }; controls.autoRotate = false; flight = null; };
     const onUp = (e: PointerEvent) => {
       if (!down || Math.hypot(e.clientX - down.x, e.clientY - down.y) > 5) { down = null; return; }
       down = null;
       const st = useApp.getState();
       if (st.panel && window.innerWidth >= 768) st.set({ panel: null });
-      const { h } = pickAt(e.clientX, e.clientY);
+      const { h, eh } = pickAt(e.clientX, e.clientY);
+      if (st.drawing) { if (eh) addDrawPoint(v2ll(eh.point), e.clientX, e.clientY); return; }
+      if (!h && eh) {
+        const ll = v2ll(eh.point);
+        const pf = ll[0] > 43 && ll[0] < 64 && ll[1] > 24 && ll[1] < 40.5 ? provinces.features.find((x) => booleanPointInPolygon(ll, x)) : undefined;
+        if (pf) { st.select({ kind: "province", id: pf.properties.id }); return; }
+      }
       if (h) { const u = h.object.userData as { rid: string; sample: boolean; dom?: boolean }; st.select(u.dom ? { kind: "domlink", id: u.rid } : u.sample ? { kind: "sample", id: u.rid } : { kind: "route", id: u.rid }); }
       else if (st.selection) st.select(null);
     };
@@ -365,6 +440,7 @@ export function EarthStage() {
     const onMove = (e: PointerEvent) => {
       if (down || performance.now() - lastMove < 50) return;
       lastMove = performance.now();
+      if (useApp.getState().drawing) { const { eh } = pickAt(e.clientX, e.clientY); renderer.domElement.style.cursor = "crosshair"; if (eh && drawPts.length) redrawDraft(v2ll(eh.point)); return; }
       const { h } = pickAt(e.clientX, e.clientY);
       renderer.domElement.style.cursor = h ? "pointer" : "grab";
       const rect = el.getBoundingClientRect();
@@ -397,6 +473,7 @@ export function EarthStage() {
       stars.visible = dark;
       atmoMat.uniforms.k.value = dark ? 0.8 : 0.55;
       el.dataset.look = dark ? "space" : "light";
+      borderMat.color.set(dark ? 0xdfe8ff : 0x2a2350); borderMat.opacity = dark ? 0.45 : 0.5;
       needs = true;
     };
     api.current = { setData: () => { setData(); applyLook(); }, fly };
@@ -439,7 +516,7 @@ export function EarthStage() {
       // Follow the shipment: a marker rides the route leg by leg and the camera keeps it in view.
       if (vehicle && !reduce) {
         const f = vehicle.f, n = f.total.length;
-        vehicle.t = Math.min(n - 1, vehicle.t + dt * Math.max(8, n / 14));
+        vehicle.t = Math.min(n - 1, vehicle.t + dt * Math.max(18, n / 6));
         const i = Math.floor(vehicle.t), v = f.total[i].clone().lerp(f.total[Math.min(n - 1, i + 1)], vehicle.t - i);
         if (!vehicle.el) {
           const e = document.createElement("div"); e.className = "gz-elabel veh"; labelsRef.current!.appendChild(e); vehicle.el = e;
@@ -457,6 +534,7 @@ export function EarthStage() {
       if (!needs && !controls.autoRotate) return;
       needs = false;
       stars.rotation.y += dt * 0.004;
+      bordersG.visible = camera.position.length() < 4.4 || st.page === "domestic";
       renderer.render(scene, camera);
       // HTML labels follow the globe; hidden on the far side.
       const w = el.clientWidth, h = el.clientHeight, camDir = camera.position.clone().normalize();
@@ -480,7 +558,7 @@ export function EarthStage() {
     raf = requestAnimationFrame(loop);
 
     return () => {
-      cancelAnimationFrame(raf); ro.disconnect(); controls.dispose();
+      cancelAnimationFrame(raf); ro.disconnect(); controls.dispose(); unsubDraw();
       renderer.domElement.removeEventListener("pointerdown", onDown);
       renderer.domElement.removeEventListener("pointerup", onUp);
       renderer.domElement.removeEventListener("pointermove", onMove);
@@ -496,7 +574,8 @@ export function EarthStage() {
 
   // Rebuild flows on data, selection and filters; fly to a picked flow.
   const page = useApp((s) => s.page), follow = useApp((s) => s.follow);
-  useEffect(() => { api.current?.setData(); }, [res, selection, modeFilter, layers, focusC, theme, projection, animate, page, follow]);
+  const area = useApp((s) => s.area);
+  useEffect(() => { api.current?.setData(); }, [res, selection, modeFilter, layers, focusC, theme, projection, animate, page, follow, area]);
   // Domestic distribution: same globe, camera eases over Iran; the global corridor returns to the wider view.
   const firstPage = useRef(true);
   useEffect(() => { if (firstPage.current) { firstPage.current = false; return; } if (page === "domestic") api.current?.fly(54, 32.5, 3.3); else api.current?.fly(52, 30, 6.2); }, [page]);
@@ -508,6 +587,7 @@ export function EarthStage() {
     if (selection.kind === "gateway") coords = [gateways[selection.id].ll];
     if (selection.kind === "domlink") coords = domLinks.find((x) => x.id === selection.id)?.legs.flatMap((l) => l.coords) ?? [];
     if (selection.kind === "hub") coords = [hubs[selection.id].ll];
+    if (selection.kind === "province") { const pf = provinces.features.find((x) => x.properties.id === selection.id); if (pf) coords = ringsOf2(pf.geometry).flat() as LngLat[]; }
     if (!coords.length) return;
     const c = new THREE.Vector3();
     coords.forEach(([x, y]) => c.add(ll2v(x, y, 1)));
@@ -515,7 +595,7 @@ export function EarthStage() {
     const [lng, lat] = v2ll(c);
     // Aim a little south of the route so it sits in the upper half, clear of the bottom sheet.
     const sp = spread / DEG;
-    api.current.fly(lng, lat, Math.min(9, Math.max(2.95, 2.7 + spread * 4.6)));
+    api.current.fly(lng, lat, Math.min(9, Math.max(2.4, 2.25 + spread * 5)));
   }, [selection]);
 
   return (

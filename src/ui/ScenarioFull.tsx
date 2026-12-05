@@ -1,4 +1,4 @@
-import { CloseCircle, MessageText1, Pause, Play } from "iconsax-reactjs";
+import { ArrowRight, CloseCircle, MessageText1, Pause, Play } from "iconsax-reactjs";
 import { domLinks, legMode, routes, type DMode, type LngLat } from "../data/model";
 import { SAMPLE_FLOWS, sampleCoords } from "../data/samples";
 import { useApp, type Selection } from "../state";
@@ -66,39 +66,31 @@ export function ScenarioFull() {
   const full = useApp((s) => s.full), sel = useApp((s) => s.selection), set = useApp((s) => s.set), follow = useApp((s) => s.follow);
   if (!full || !sel) return null;
   const legs = legsOf(sel);
+  const title = legs.length ? `${legs[0].from} ← ${legs[legs.length - 1].to}` : "";
   return (
-    <div className="gz-full no-print" role="dialog" aria-modal aria-label="نمای کامل سناریو">
-      <section className="island" style={{ ["--radius" as string]: "24px" }}>
-        <header className="flex items-center gap-2 border-b border-line px-5 py-3">
-          <div className="min-w-0 flex-1">
-            <div className="text-[11.5px] text-ink-3">نمای کامل سناریو</div>
-            <h2 className="truncate text-[19px] font-extrabold">{legs.length ? `${legs[0].from} ← ${legs[legs.length - 1].to}` : ""}</h2>
-          </div>
-          <button className="btn btn-primary h-9!" aria-pressed={follow} onClick={() => set({ follow: !follow, followHop: 0 })}>{follow ? <Pause size={15} color="currentColor" /> : <Play size={15} color="currentColor" />}{follow ? "توقف" : "دنبال کردن محموله"}</button>
-          <button className="btn h-9! border border-line" onClick={() => set({ full: false })}>بازگشت به نقشه</button>
-          <button className="icon-btn" aria-label="بستن" onClick={() => set({ full: false, selection: null, follow: false })}><CloseCircle size={20} color="currentColor" /></button>
-        </header>
-        <div className="min-h-0 flex-1 overflow-y-auto p-5">
-          <div className="mb-4 flex flex-wrap items-start gap-4">
-            <MiniMap legs={legs} />
-            <div className="min-w-[220px] flex-1 space-y-2 text-[12.5px] leading-6 text-ink-2">
-              <h3 className="text-[13px] font-bold text-ink">این مسیر در یک نگاه</h3>
-              <ol className="space-y-1">
-                {legs.map((l, i) => (
-                  <li key={i} className="flex items-center gap-2"><span className="num grid size-5 place-items-center rounded-full text-[10.5px] font-bold text-white" style={{ background: `var(--${l.mode})` }}>{(i + 1).toLocaleString("fa-IR")}</span>{l.from} ← {l.to}</li>
-                ))}
-              </ol>
-            </div>
-          </div>
-          <Body sel={sel} />
+    <div className="gz-full no-print" role="dialog" aria-modal aria-label={`نمای کامل سناریو ${title}`}>
+      <header className="gz-full-head island">
+        <button className="btn h-10! gap-2 border border-line font-semibold text-ink" onClick={() => set({ full: false })}><ArrowRight size={16} color="currentColor" />بازگشت به نقشه</button>
+        <span className="h-7 w-px bg-line-strong" />
+        <div className="min-w-0 flex-1 leading-tight">
+          <div className="text-[11.5px] text-ink-3">نمای کامل سناریو</div>
+          <h2 className="truncate text-[19px] font-extrabold">{title}</h2>
         </div>
-      </section>
+        <button className="btn btn-primary h-10!" aria-pressed={follow} onClick={() => set({ follow: !follow, followHop: 0 })}>{follow ? <Pause size={15} color="currentColor" /> : <Play size={15} color="currentColor" />}{follow ? "توقف" : "دنبال کردن محموله"}</button>
+        <button className="icon-btn" aria-label="بستن سناریو" title="بستن سناریو" onClick={() => set({ full: false, selection: null, follow: false })}><CloseCircle size={20} color="currentColor" /></button>
+      </header>
       <section className="island" style={{ ["--radius" as string]: "24px" }} aria-label="گفت‌وگو با دستیار">
         <header className="flex items-center gap-2 border-b border-line px-4 py-3">
           <span className="grid size-9 place-items-center rounded-xl bg-brand-soft"><MessageText1 size={18} color="var(--brand)" variant="Bold" /></span>
-          <div><h3 className="text-[14.5px] font-extrabold">دستیار سناریو</h3><p className="text-[11px] text-ink-3">پرسش درباره‌ی همین مسیر و اثرش بر کل سناریو</p></div>
+          <div><h3 className="text-[14.5px] font-extrabold">دستیار سناریو</h3><p className="text-[11px] text-ink-3">درباره‌ی همین مسیر بپرسید؛ پاسخ از عددهای همین سناریو می‌آید.</p></div>
         </header>
-        <Chat compact suggest={["اگر این کشور بسته شود؟", "چرا کمبود داریم؟", "ارزان‌ترین گزینه", "بهترین مسیر", "مقایسه با برنامه"]} />
+        <Chat suggest={["اگر این کشور بسته شود؟", "چرا کمبود داریم؟", "ارزان‌ترین گزینه", "بهترین مسیر", "مقایسه با برنامه"]} />
+      </section>
+      <section className="island gz-full-side" style={{ ["--radius" as string]: "24px" }} aria-label="جزئیات سناریو">
+        <div className="min-h-0 flex-1 overflow-y-auto p-4">
+          <MiniMap legs={legs} w={392} h={210} />
+          <div className="mt-4"><Body sel={sel} /></div>
+        </div>
       </section>
     </div>
   );

@@ -50,10 +50,17 @@ export function Rail() {
   };
   return (
     <>
-      {panel && (
-        <aside key={panel === "issues" ? "scenario" : panel} data-wide={panel === "issues" || panel === "scenario"} className="gz-panel island no-print pointer-events-auto rise" aria-label={ITEMS.find((x) => x[0] === (panel === "issues" ? "scenario" : panel))![1]}>
-          <button className="icon-btn absolute end-2 top-2 z-10" aria-label="بستن پنل" onClick={() => open(panel === "issues" ? "scenario" : panel)}><CloseCircle size={18} color="currentColor" /></button>
-          {(panel === "issues" || panel === "scenario") && <ScenarioWorkspace />}
+      {(panel === "issues" || panel === "scenario") && (
+        <div className="gz-modal-back no-print pointer-events-auto" onMouseDown={(e) => { if (e.target === e.currentTarget) open("scenario"); }}>
+          <aside className="gz-modal island rise" role="dialog" aria-modal aria-label="سناریو">
+            <button className="icon-btn absolute end-3 top-3 z-10" aria-label="بستن" onClick={() => open("scenario")}><CloseCircle size={20} color="currentColor" /></button>
+            <ScenarioWorkspace />
+          </aside>
+        </div>
+      )}
+      {panel && panel !== "issues" && panel !== "scenario" && (
+        <aside key={panel} className="gz-panel island no-print pointer-events-auto rise" aria-label={ITEMS.find((x) => x[0] === panel)![1]}>
+          <button className="icon-btn absolute end-2 top-2 z-10" aria-label="بستن پنل" onClick={() => open(panel)}><CloseCircle size={18} color="currentColor" /></button>
           {panel === "routes" && <RoutesPanel />}
           {panel === "events" && <EventsPanel />}
           {panel === "layers" && <LayersPanel />}

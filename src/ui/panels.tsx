@@ -8,7 +8,7 @@ import { EDITABLE_FIELDS, LOCKED_FIELDS, type Totals } from "../engine/plan";
 import { fa, wdot } from "../engine/scenario";
 import { planOf, useApp, type Basemap, type ColorBy, type Projection } from "../state";
 import { commColor } from "../map/colors";
-import { IssueCard, PanelHead, Section, Slider } from "./common";
+import { Accordion, IssueCard, PanelHead, Section, Slider } from "./common";
 import { ModeIcon } from "./icons";
 
 // ── Issues and the decision ─────────────────────────────────────────────────────────────────
@@ -108,7 +108,8 @@ function Shortages() {
 
 /** One place for editing, reviewing and the shortages: change an assumption on the left, see the result on the right at once. */
 export function ScenarioWorkspace() {
-  const res = useApp((s) => s.res), page = useApp((s) => s.page);
+  const res = useApp((s) => s.res), page = useApp((s) => s.page), panel = useApp((s) => s.panel);
+  const issuesFirst = panel === "issues";
   const [scope, setScope] = useState<"global" | "domestic">(page);
   const list = res.issues.filter((i) => i.scope === scope);
   const nG = res.issues.filter((i) => i.scope === "global" && (i.tone === "bad" || i.tone === "warn")).length;
@@ -117,16 +118,16 @@ export function ScenarioWorkspace() {
     <div className="grid min-h-0 flex-1 grid-cols-2 max-lg:grid-cols-1 max-lg:overflow-y-auto">
       <div className="flex min-h-0 flex-col border-e border-line"><ScenarioPanel /></div>
       <div className="flex min-h-0 flex-col">
-        <PanelHead title="بررسی نتیجه" sub="هر تغییر سمت راست همین‌جا دوباره حساب می‌شود." />
+        <PanelHead title={issuesFirst ? "اختلال‌ها و راهکارها" : "بررسی نتیجه"} sub={issuesFirst ? "هر اختلال: کجاست، چقدر بار را می‌گیرد و کدام جایگزین آن را جبران می‌کند." : "هر تغییر سمت راست همین‌جا دوباره حساب می‌شود."} />
         <div className="flex-1 space-y-3 overflow-y-auto p-4 pt-3">
-          <Decision />
-          <Shortages />
+          {!issuesFirst && <><Decision /><Shortages /></>}
           <div className="flex gap-1 rounded-full bg-control p-0.5" role="tablist">
             <button role="tab" aria-selected={scope === "global"} className="btn flex-1 justify-center" onClick={() => setScope("global")}>اختلال کریدور {nG ? `(${fa(nG)})` : ""}</button>
             <button role="tab" aria-selected={scope === "domestic"} className="btn flex-1 justify-center" onClick={() => setScope("domestic")}>اختلال داخلی {nD ? `(${fa(nD)})` : ""}</button>
           </div>
           {list.length === 0 && <p className="py-4 text-center text-[12.5px] text-ink-3">در این بخش مشکلی نیست.</p>}
           <div className="space-y-2">{list.map((i) => <IssueCard key={i.id} issue={i} />)}</div>
+          {issuesFirst && <><Decision /><Shortages /></>}
         </div>
       </div>
     </div>
@@ -163,6 +164,7 @@ export function ScenarioPanel() {
     <>
       <PanelHead title="ویرایش سناریو" sub={<>{periodLabel(plan.period)} · با بستن پنل، جمع‌بندی تغییرات و مقایسه‌ی قبل و بعد نمایش داده می‌شود.</>} />
       <div className="flex-1 space-y-4 overflow-y-auto p-4 pt-3">
+        <Accordion first="هدف تأمین">
         <Section title="هدف تأمین" icon={<Location size={16} color="currentColor" variant="Bold" />} badge={<Editable />}>
           {plan.commodities.map((c) => {
             const need = wdot(w, monthlyNeed[c]);
@@ -246,6 +248,7 @@ export function ScenarioPanel() {
             <div><div className="lock lock-off mb-1.5"><Unlock size={11} color="currentColor" />فرض‌های شما</div><ul className="space-y-1 text-ink-2">{EDITABLE_FIELDS.map((f) => <li key={f}>{f}</li>)}</ul></div>
           </div>
         </Section>
+        </Accordion>
       </div>
       <div className="flex items-center gap-1.5 border-t border-line p-3">
         <input className="field h-9! flex-1" placeholder="نام سناریو، مثلاً «جو و ذرت با تجمیع»" value={name} onChange={(e) => setName(e.target.value)} aria-label="نام سناریو" />
@@ -416,14 +419,14 @@ export function LayersPanel() {
   const s = useApp();
   const L = s.layers;
   const setL = (k: keyof typeof L, v: boolean) => s.set({ layers: { ...L, [k]: v } });
-  const proj: [Projection, string, React.ReactNode][] = [["earth", "زمین واقعی", <Global size={16} color="currentColor" />], ["atlas", "اطلس ساده", <Global size={16} color="currentColor" />], ["globe", "کره", <Global size={16} color="currentColor" />], ["flat", "دوبعدی", <MapIcon size={16} color="currentColor" />], ["tilt", "سه‌بعدی", <I3DRotate size={16} color="currentColor" />]];
+  const proj: [Projection, string, React.ReactNode][] = [["earth", "کره‌ی سه‌بعدی", <Global size={16} color="currentColor" />], ["flat", "نقشه‌ی دوبعدی", <MapIcon size={16} color="currentColor" />]];
   const bases: [Basemap, string, string][] = [["oceanix", "برجسته‌ی ساده", "پیش‌فرض"], ["command", "فرماندهی", "تیره"], ["relief", "ناهمواری", "رنگی"], ["map", "نقشه", "CARTO"], ["bluemarble", "ماهواره", "NASA"], ["night", "شب زمین", "NASA"], ["modis", "تصویر دیروز", "MODIS"]];
   const colors: [ColorBy, string][] = [["mode", "نوع حمل"], ["commodity", "کالا"], ["risk", "ریسک"], ["scenario", "سهم سناریو"]];
   return (
     <>
       <PanelHead title="نما و لایه‌ها" />
       <div className="flex-1 space-y-4 overflow-y-auto p-4 pt-3">
-        <div className="grid grid-cols-3 gap-1">{proj.map(([k, l, i]) => <button key={k} className="chip h-9! justify-center" aria-pressed={s.projection === k} onClick={() => s.set({ projection: k })}>{i}{l}</button>)}</div>
+        <div className="grid grid-cols-2 gap-1">{proj.map(([k, l, i]) => <button key={k} className="chip h-9! justify-center" aria-pressed={s.projection === k} onClick={() => s.set({ projection: k })}>{i}{l}</button>)}</div>
         <div>
           <div className="mb-1 text-[11.5px] font-bold text-ink-3">نقشه‌ی پایه</div>
           <div className="grid grid-cols-2 gap-1">{bases.map(([k, l, h]) => <button key={k} className="chip h-9! justify-between" aria-pressed={s.basemap === k} onClick={() => s.set({ basemap: k })}>{l}<span className="text-[10px] opacity-70">{h}</span></button>)}</div>
