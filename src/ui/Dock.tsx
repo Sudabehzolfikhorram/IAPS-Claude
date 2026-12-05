@@ -36,9 +36,9 @@ function ViewSwitch() {
   const Cur = cur[2];
   return (
     <div ref={ref} className="relative">
-      <button className="btn gap-1.5 font-semibold text-ink" aria-expanded={open} aria-label={`نما: ${cur[1]}`} onClick={() => setOpen(!open)}><Cur size={16} color="currentColor" />{cur[1]}<ArrowUp2 size={12} color="currentColor" className={open ? "" : "rotate-180"} /></button>
+      <button className="btn gap-1.5 font-semibold text-ink" aria-expanded={open} aria-label={`نما: ${cur[1]}`} onClick={() => setOpen(!open)}><Cur size={16} color="currentColor" />{cur[1]}<ArrowUp2 size={12} color="currentColor" className={open ? "rotate-180" : ""} /></button>
       {open && (
-        <div className="island rise absolute bottom-12 start-0 z-40 flex flex-col gap-0.5 p-1" style={{ ["--radius" as string]: "16px" }}>
+        <div className="island rise absolute top-11 start-0 z-40 flex flex-col gap-0.5 p-1" style={{ ["--radius" as string]: "16px" }}>
           {PROJ.map(([k, l, I]) => (
             <button key={k} className="btn justify-start whitespace-nowrap" aria-pressed={projection === k} onClick={() => { set({ projection: k }); setOpen(false); }}><I size={16} color="currentColor" />{l}</button>
           ))}
@@ -60,7 +60,7 @@ function Pop({ icon, label, children }: { icon: React.ReactNode; label: string; 
   return (
     <div ref={ref} className="relative">
       <button className="btn" aria-expanded={open} onClick={() => setOpen(!open)}>{icon}<span className="max-md:hidden">{label}</span></button>
-      {open && <div className="island rise absolute bottom-12 end-0 z-40 w-60 p-1.5" style={{ ["--radius" as string]: "16px" }} onClick={() => setOpen(false)}>{children}</div>}
+      {open && <div className="island rise absolute top-11 end-0 z-40 w-60 p-1.5" style={{ ["--radius" as string]: "16px" }} onClick={() => setOpen(false)}>{children}</div>}
     </div>
   );
 }
@@ -72,7 +72,7 @@ export function Dock() {
   const s = useApp();
   const draw = (m: "polygon" | "rectangle" | "circle") => s.set({ drawing: s.drawing === m ? null : m, panel: null });
   return (
-    <div aria-label="فیلترهای نقشه" className="gz-dock island no-print pointer-events-auto absolute inset-x-0 bottom-3 z-20 mx-auto flex h-13 w-fit max-w-[calc(100vw-16px)] items-center gap-1 px-1.5" style={{ ["--radius" as string]: "999px", height: 52 }}>
+    <div aria-label="فیلترهای نقشه" className="gz-filters no-print flex items-center gap-1">
       <ViewSwitch />
       <div role="group" aria-label="پرش سریع" className="flex items-center gap-0.5 rounded-full bg-control p-0.5">
         <button className="btn h-8!" title="نمای ایران" onClick={() => flyView(IRAN_VIEW, 40)}><Location size={15} color="currentColor" />ایران</button>

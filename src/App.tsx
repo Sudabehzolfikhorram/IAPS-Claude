@@ -5,7 +5,7 @@ import { TopBar } from "./ui/TopBar";
 import { Hud } from "./ui/Hud";
 import { Rail } from "./ui/Rail";
 import { Inspector } from "./ui/Inspector";
-import { Dock, DrawHint } from "./ui/Dock";
+import { DrawHint } from "./ui/Dock";
 import { Assistant } from "./ui/Assistant";
 import { ChangeToast, CompareOverlay } from "./ui/Change";
 import { Report } from "./ui/Report";
@@ -27,7 +27,6 @@ export default function App() {
           {!compare && <Guard name="Rail"><Rail /></Guard>}
           {!compare && <Guard name="Assistant"><Assistant /></Guard>}
           {!compare && <Guard name="Inspector"><Inspector /></Guard>}
-          <Guard name="Dock"><Dock /></Guard>
           <Guard name="DrawHint"><DrawHint /></Guard>
           <Guard name="Change"><ChangeToast /></Guard>
           <Guard name="Full"><ScenarioFull /></Guard>

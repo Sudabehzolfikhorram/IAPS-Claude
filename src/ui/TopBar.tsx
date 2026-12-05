@@ -6,6 +6,7 @@ import { fa } from "../engine/scenario";
 import { useApp } from "../state";
 import { commColor } from "../map/colors";
 import { PanelTabs } from "./Rail";
+import { Dock } from "./Dock";
 import { MagicStar } from "iconsax-reactjs";
 
 export function Mark({ size = 28 }: { size?: number }) {
@@ -155,7 +156,8 @@ export function TopBar() {
     localStorage.setItem("gz-theme", theme);
   }, [theme]);
   return (
-    <header className="gz-top island no-print pointer-events-auto absolute inset-x-0 top-3 z-30 mx-auto flex h-14 w-fit max-w-[calc(100vw-16px)] items-center gap-1.5 px-2.5" style={{ ["--radius" as string]: "999px" }}>
+    <header className="gz-top island no-print pointer-events-auto absolute inset-x-0 top-3 z-30 mx-auto flex w-fit max-w-[calc(100vw-16px)] flex-col px-2.5" style={{ ["--radius" as string]: "26px" }}>
+      <div className="flex h-14 items-center gap-1.5">
       <div className="flex items-center gap-2.5 ps-1 pe-2">
         <Mark />
         <div className="leading-tight max-md:hidden">
@@ -177,6 +179,8 @@ export function TopBar() {
       <button className="icon-btn" aria-label={theme === "dark" ? "حالت روشن" : "حالت تیره"} onClick={() => set({ theme: theme === "dark" ? "light" : "dark" })}>
         {theme === "dark" ? <Sun1 size={18} color="currentColor" /> : <Moon size={18} color="currentColor" />}
       </button>
+      </div>
+      <div className="flex h-12 items-center justify-center border-t border-line"><Dock /></div>
     </header>
   );
 }
